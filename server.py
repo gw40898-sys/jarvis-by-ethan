@@ -473,6 +473,7 @@ async def synthesize_speech(text: str) -> Optional[bytes]:
                 headers={
                     "Authorization": f"Bearer {FISH_API_KEY}",
                     "Content-Type": "application/json",
+                    "model": tts.fish_model(),
                 },
                 json={
                     "text": text,
@@ -6857,7 +6858,8 @@ async def api_test_fish(body: KeyTest):
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 "https://api.fish.audio/v1/tts",
-                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                         "model": tts.fish_model()},
                 json={"text": "test", "reference_id": FISH_VOICE_ID},
             )
             if resp.status_code in (200, 201):

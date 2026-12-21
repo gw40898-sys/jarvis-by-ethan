@@ -20,6 +20,7 @@ async def test_sends_balanced_latency_and_assembles_stream():
     def handler(request: httpx.Request) -> httpx.Response:
         seen["url"] = str(request.url)
         seen["auth"] = request.headers.get("authorization")
+        seen["model"] = request.headers.get("model")
         seen["body"] = json.loads(request.content)
         return httpx.Response(200, content=b"ID3" + b"\x00" * 100)
 
@@ -27,10 +28,31 @@ async def test_sends_balanced_latency_and_assembles_stream():
         r = await tts.synthesize_chunk("Good evening, sir.", api_key="k", voice_id="v", client=c)
     assert seen["url"] == tts.FISH_TTS_URL
     assert seen["auth"] == "Bearer k"
+    # The free model header is what keeps a $0 account off paid s3-pro (402).
+    assert seen["model"] == "s3-pro-free"
     assert seen["body"] == {"text": "Good evening, sir.", "reference_id": "v",
                             "format": "mp3", "mp3_bitrate": 128, "latency": "balanced"}
     assert r is not None and r.audio.startswith(b"ID3") and len(r.audio) == 103
     assert r.first_byte_sec >= 0 and r.total_sec >= r.first_byte_sec
+
+
+@pytest.mark.asyncio
+async def test_fish_model_env_overrides_the_free_default(monkeypatch):
+    import tts
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["model"] = request.headers.get("model")
+        return httpx.Response(200, content=b"ID3")
+
+    monkeypatch.setenv("FISH_MODEL", "s3-pro")
+    async with _client(handler) as c:
+        await tts.synthesize_chunk("hi", api_key="k", voice_id="v", client=c)
+    assert seen["model"] == "s3-pro"
+    monkeypatch.setenv("FISH_MODEL", "  ")
+    async with _client(handler) as c:
+        await tts.synthesize_chunk("hi", api_key="k", voice_id="v", client=c)
+    assert seen["model"] == "s3-pro-free"
 
 
 @pytest.mark.asyncio

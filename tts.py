@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
+import os
 from dataclasses import dataclass
 from typing import Optional
 
@@ -16,6 +17,16 @@ import httpx
 log = logging.getLogger("jarvis.tts")
 
 FISH_TTS_URL = "https://api.fish.audio/v1/tts"
+
+# Fish Audio bills the model named in the `model` header. With no header the
+# request is served by the paid s3-pro, which returns 402 on an account with
+# no API credit. s3-pro-free is the same model at $0 under fair-use limits.
+# Set FISH_MODEL=s3-pro (or another paid model) if you have API credit.
+DEFAULT_FISH_MODEL = "s3-pro-free"
+
+
+def fish_model() -> str:
+    return (os.getenv("FISH_MODEL") or "").strip() or DEFAULT_FISH_MODEL
 
 
 @dataclass
@@ -39,7 +50,8 @@ async def synthesize_chunk(text: str, *, api_key: str, voice_id: str,
     try:
         async with client.stream(
             "POST", FISH_TTS_URL,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                     "model": fish_model()},
             json={"text": text, "reference_id": voice_id, "format": "mp3", "mp3_bitrate": 128, "latency": latency},
             timeout=timeout,
         ) as resp:
