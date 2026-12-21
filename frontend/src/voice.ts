@@ -504,7 +504,7 @@ const WHISPER_SILENCE_MS = 900;
 const WHISPER_MAX_MS = 15000;
 const WHISPER_MIN_SPEECH_MS = 250;
 // How long /api/transcribe may take. First use downloads the model (~150 MB).
-const WHISPER_TIMEOUT_MS = 180000;
+const WHISPER_TIMEOUT_MS = 300000;
 
 function downsampleTo16k(input: Float32Array, fromRate: number): Float32Array {
   if (fromRate === WHISPER_RATE) return input.slice();
