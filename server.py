@@ -83,6 +83,7 @@ from run_executor import RunExecutor
 import data_paths
 import dialog
 import jarvis_memory
+import local_whisper
 import notifier
 import tts
 from brain import Brain, BrainConfig, MAX_BOOT_PROJECTS
@@ -1865,6 +1866,37 @@ async def tts_test():
     if audio:
         return {"audio": base64.b64encode(audio).decode()}
     return {"audio": None, "error": "TTS failed"}
+
+
+# 15 s of 16 kHz mono 16-bit audio is ~480 KB. Anything near this cap is a
+# malformed or abusive upload, not a spoken sentence.
+MAX_TRANSCRIBE_BYTES = 4 * 1024 * 1024
+
+
+@app.post("/api/transcribe")
+async def api_transcribe(request: Request):
+    """Transcribe one WAV clip with local Whisper (free, on-device).
+
+    Used by the frontend when Chrome's Web Speech API is not available
+    (Electron). A POST because it reads a body and costs CPU time; the
+    OriginGuard admits it only from JARVIS's own page.
+    """
+    audio = await request.body()
+    if not audio:
+        return JSONResponse({"error": "No audio received."}, status_code=400)
+    if len(audio) > MAX_TRANSCRIBE_BYTES:
+        return JSONResponse({"error": "Audio clip is too large."}, status_code=413)
+    if not local_whisper.available():
+        return JSONResponse({"error": local_whisper.INSTALL_HINT}, status_code=503)
+    try:
+        text = await asyncio.to_thread(local_whisper.transcribe, audio)
+    except local_whisper.WhisperUnavailable as e:
+        return JSONResponse({"error": str(e)}, status_code=503)
+    except Exception as e:
+        log.error(f"local Whisper failed: {e}")
+        return JSONResponse(
+            {"error": f"Local Whisper failed: {e}"}, status_code=500)
+    return {"text": text, "model": local_whisper.model_name()}
 
 
 @app.get("/api/usage")

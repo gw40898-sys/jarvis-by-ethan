@@ -471,6 +471,320 @@ export function createVoiceInput(
 }
 
 // ---------------------------------------------------------------------------
+// Local Whisper input (free, on-device; used in Electron)
+// ---------------------------------------------------------------------------
+
+/**
+ * Should the mic use local Whisper instead of Chrome's Web Speech API?
+ *
+ * Default: yes inside Electron (no Google speech service there) and no in a
+ * normal browser. Override with `?mic=local` / `?mic=web`, or by setting
+ * `localStorage['jarvis-mic-engine']` to "local" or "web".
+ */
+export function useLocalWhisper(): boolean {
+  try {
+    const forced = new URLSearchParams(window.location.search).get("mic");
+    if (forced === "local") return true;
+    if (forced === "web") return false;
+    const saved = window.localStorage.getItem("jarvis-mic-engine");
+    if (saved === "local") return true;
+    if (saved === "web") return false;
+  } catch {
+    // Storage can be blocked; fall through to the user-agent check.
+  }
+  return /electron/i.test(navigator.userAgent || "");
+}
+
+// Whisper wants 16 kHz mono. The microphone usually runs at 44.1 or 48 kHz.
+const WHISPER_RATE = 16000;
+// Audio kept from just before speech starts, so the first syllable is not cut.
+const PRE_ROLL_SAMPLES = Math.round(WHISPER_RATE * 0.4);
+// End an utterance after this much silence, or cap it at the max length.
+const WHISPER_SILENCE_MS = 900;
+const WHISPER_MAX_MS = 15000;
+const WHISPER_MIN_SPEECH_MS = 250;
+// How long /api/transcribe may take. First use downloads the model (~150 MB).
+const WHISPER_TIMEOUT_MS = 180000;
+
+function downsampleTo16k(input: Float32Array, fromRate: number): Float32Array {
+  if (fromRate === WHISPER_RATE) return input.slice();
+  const ratio = fromRate / WHISPER_RATE;
+  const outLen = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(i0 + 1, input.length - 1);
+    const frac = pos - i0;
+    out[i] = input[i0] * (1 - frac) + input[i1] * frac;
+  }
+  return out;
+}
+
+function encodeWav16k(samples: Float32Array): ArrayBuffer {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buf);
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);        // PCM header size
+  view.setUint16(20, 1, true);         // PCM
+  view.setUint16(22, 1, true);         // mono
+  view.setUint32(24, WHISPER_RATE, true);
+  view.setUint32(28, WHISPER_RATE * 2, true);
+  view.setUint16(32, 2, true);         // block align
+  view.setUint16(34, 16, true);        // bits per sample
+  writeStr(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+  return buf;
+}
+
+/**
+ * Voice input that records short utterances in the page and sends each one to
+ * `/api/transcribe` (local Whisper on the server). No Google, no API key.
+ *
+ * Same interface as `createVoiceInput`, so main.ts can swap the engine. It
+ * finds speech by level (pre-roll + silence timeout), so a sentence is sent
+ * when the speaker pauses — about a second later than Chrome's streamed
+ * partials.
+ */
+export function createLocalWhisperInput(
+  onTranscript: (text: string) => void,
+  onInterim: (text: string) => void,
+  onError: (msg: string) => void,
+  onMicEvent: (event: string) => void = () => {}
+): VoiceInput {
+  // Local Whisper returns whole sentences, never partial words; the callback
+  // stays in the signature so main.ts can treat both engines the same.
+  void onInterim;
+
+  let shouldListen = false;
+  let paused = false;
+  let starting = false;
+  let stream: MediaStream | null = null;
+  let ctx: AudioContext | null = null;
+  let processor: ScriptProcessorNode | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+
+  let recording = false;
+  let utterance: Float32Array[] = [];
+  let preRoll: Float32Array[] = [];
+  let preRollLen = 0;
+  let speechMs = 0;
+  let silenceMs = 0;
+  let uttMs = 0;
+
+  // One transcription at a time, in the order the sentences were spoken.
+  let chain: Promise<void> = Promise.resolve();
+
+  const mark = (what: string) => {
+    console.info(`[voice:local] ${new Date().toLocaleTimeString()} ${what}`);
+    onMicEvent(`local whisper: ${what}`);
+  };
+
+  function resetUtterance() {
+    recording = false;
+    utterance = [];
+    preRoll = [];
+    preRollLen = 0;
+    speechMs = 0;
+    silenceMs = 0;
+    uttMs = 0;
+  }
+
+  function submitUtterance() {
+    const frames = utterance;
+    const hadSpeech = speechMs;
+    resetUtterance();
+    if (hadSpeech < WHISPER_MIN_SPEECH_MS || frames.length === 0) return;
+    let total = 0;
+    for (const f of frames) total += f.length;
+    const clip = new Float32Array(total);
+    let pos = 0;
+    for (const f of frames) { clip.set(f, pos); pos += f.length; }
+    const wav = encodeWav16k(clip);
+    const seconds = clip.length / WHISPER_RATE;
+
+    chain = chain.then(async () => {
+      if (!shouldListen || paused) return;
+      mark(`transcribing ${seconds.toFixed(1)}s`);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), WHISPER_TIMEOUT_MS);
+      try {
+        const res = await fetch("/api/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": "audio/wav" },
+          body: wav,
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({} as { text?: string; error?: string }));
+        if (!res.ok) {
+          mark(`failed: HTTP ${res.status}`);
+          onError(data.error || `Local speech recognition failed (HTTP ${res.status}).`);
+          return;
+        }
+        const text = String(data.text || "").trim();
+        mark(text ? `heard: ${text}` : "heard nothing");
+        if (text && shouldListen && !paused) onTranscript(text);
+      } catch (err) {
+        const aborted = err instanceof DOMException && err.name === "AbortError";
+        mark(aborted ? "timed out" : "request failed");
+        onError(aborted
+          ? "Local speech recognition timed out (the first run downloads the model)."
+          : "Could not reach JARVIS for local speech recognition.");
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  }
+
+  function handleFrame(input: Float32Array) {
+    if (!shouldListen || paused) {
+      if (recording || utterance.length || preRoll.length) resetUtterance();
+      return;
+    }
+    let sum = 0;
+    for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+    const rms = Math.sqrt(sum / input.length);
+    const loud = rms > SPEECH_LEVEL;
+    const frame = downsampleTo16k(input, ctx ? ctx.sampleRate : WHISPER_RATE);
+    const frameMs = (frame.length / WHISPER_RATE) * 1000;
+
+    if (!recording) {
+      if (loud) {
+        recording = true;
+        utterance = [...preRoll, frame];
+        preRoll = [];
+        preRollLen = 0;
+        speechMs = frameMs;
+        silenceMs = 0;
+        uttMs = frameMs * (utterance.length);
+      } else {
+        preRoll.push(frame);
+        preRollLen += frame.length;
+        while (preRollLen > PRE_ROLL_SAMPLES && preRoll.length > 1) {
+          preRollLen -= preRoll[0].length;
+          preRoll.shift();
+        }
+      }
+      return;
+    }
+
+    utterance.push(frame);
+    uttMs += frameMs;
+    if (loud) {
+      speechMs += frameMs;
+      silenceMs = 0;
+    } else {
+      silenceMs += frameMs;
+    }
+    if (silenceMs >= WHISPER_SILENCE_MS || uttMs >= WHISPER_MAX_MS) {
+      submitUtterance();
+    }
+  }
+
+  async function startCapture() {
+    if (stream || starting || !shouldListen) return;
+    starting = true;
+    try {
+      const got = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+      });
+      if (!shouldListen) {
+        got.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream = got;
+      ctx = new AudioContext();
+      source = ctx.createMediaStreamSource(stream);
+      processor = ctx.createScriptProcessor(4096, 1, 1);
+      processor.onaudioprocess = (e: AudioProcessingEvent) => {
+        try {
+          handleFrame(e.inputBuffer.getChannelData(0));
+        } catch (err) {
+          console.error("[voice:local] frame failed:", err);
+        }
+      };
+      source.connect(processor);
+      // A ScriptProcessor only runs when it reaches the destination. Mute the
+      // output so the microphone is not echoed back to the speakers.
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      processor.connect(mute);
+      mute.connect(ctx.destination);
+      mark("mic attached");
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "error";
+      mark(`mic could not open: ${name}`);
+      onError("Microphone blocked — check this app's microphone permission.");
+    } finally {
+      starting = false;
+    }
+  }
+
+  function stopCapture() {
+    resetUtterance();
+    if (processor) {
+      processor.onaudioprocess = null;
+      try { processor.disconnect(); } catch { /* already gone */ }
+      processor = null;
+    }
+    if (source) {
+      try { source.disconnect(); } catch { /* already gone */ }
+      source = null;
+    }
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+    }
+    if (ctx) {
+      const closing = ctx;
+      ctx = null;
+      void closing.close().catch(() => { /* already closed */ });
+    }
+  }
+
+  return {
+    start() {
+      shouldListen = true;
+      paused = false;
+      if (!stream && !starting) void startCapture();
+      mark("listening");
+    },
+    stop() {
+      shouldListen = false;
+      paused = false;
+      stopCapture();
+      mark("stopped");
+    },
+    pause() {
+      paused = true;
+      resetUtterance();
+    },
+    resume() {
+      paused = false;
+      if (shouldListen && !stream && !starting) void startCapture();
+    },
+    restart(reason: string) {
+      if (!shouldListen || paused) return;
+      mark(`restarting capture: ${reason}`);
+      stopCapture();
+      void startCapture();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Audio Player — ordered chunks with acknowledgements
 // ---------------------------------------------------------------------------
 

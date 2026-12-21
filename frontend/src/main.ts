@@ -6,7 +6,13 @@
  */
 
 import { createOrb, type OrbState } from "./orb";
-import { createVoiceInput, createAudioPlayer, createMicMonitor } from "./voice";
+import {
+  createVoiceInput,
+  createLocalWhisperInput,
+  useLocalWhisper,
+  createAudioPlayer,
+  createMicMonitor,
+} from "./voice";
 import { createSocket } from "./ws";
 import { openSettings, checkFirstTimeSetup } from "./settings";
 import "./style.css";
@@ -77,26 +83,33 @@ function transition(newState: State) {
 // Voice input
 // ---------------------------------------------------------------------------
 
-const voiceInput = createVoiceInput(
-  (text: string) => {
-    // The server decides whether this is echo, a barge-in, or a new turn.
-    micMonitor.sawSpeech();
-    socket.send({ type: "transcript", text, isFinal: true });
-  },
-  (text: string) => {
-    micMonitor.sawSpeech();
-    socket.send({ type: "interim", text });
-  },
-  (msg: string) => {
-    showError(msg);
-  },
-  (event: string) => {
-    // Mirror the recogniser's lifecycle to the server log. Going deaf is a
-    // browser-side failure the server cannot otherwise see at all, and the
-    // console it used to be confined to is never open when it happens.
-    socket.send({ type: "mic", text: event });
-  }
-);
+// Chrome's Web Speech API needs Google's speech service, which Electron does
+// not have. Inside Electron (or with ?mic=local) the mic uses local Whisper
+// through /api/transcribe instead; Chrome stays on Web Speech as before.
+const localMic = useLocalWhisper();
+
+const onFinalTranscript = (text: string) => {
+  // The server decides whether this is echo, a barge-in, or a new turn.
+  micMonitor.sawSpeech();
+  socket.send({ type: "transcript", text, isFinal: true });
+};
+const onInterimTranscript = (text: string) => {
+  micMonitor.sawSpeech();
+  socket.send({ type: "interim", text });
+};
+const onVoiceError = (msg: string) => {
+  showError(msg);
+};
+const onMicLifecycle = (event: string) => {
+  // Mirror the recogniser's lifecycle to the server log. Going deaf is a
+  // browser-side failure the server cannot otherwise see at all, and the
+  // console it used to be confined to is never open when it happens.
+  socket.send({ type: "mic", text: event });
+};
+
+const voiceInput = localMic
+  ? createLocalWhisperInput(onFinalTranscript, onInterimTranscript, onVoiceError, onMicLifecycle)
+  : createVoiceInput(onFinalTranscript, onInterimTranscript, onVoiceError, onMicLifecycle);
 
 // A live meter for the microphone itself. If this moves when you speak, the
 // microphone is working — whatever else is or is not happening. It answers
@@ -116,8 +129,9 @@ const micMonitor = createMicMonitor(
     socket.send({ type: "mic", text: event });
     // Proven deaf: sound going in, nothing coming out. Do not wait for the
     // rotation timer to happen along — measured once at 21 seconds, all of
-    // it lost. Rebuild the recogniser now.
-    if (event.startsWith("DEAF")) voiceInput.restart("deaf: audio in, no results");
+    // it lost. Rebuild the recogniser now. Local Whisper only answers when a
+    // sentence ends, so silence gaps are expected there and not deafness.
+    if (event.startsWith("DEAF") && !localMic) voiceInput.restart("deaf: audio in, no results");
   }
 );
 
