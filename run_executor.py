@@ -207,7 +207,11 @@ class RunExecutor:
                  idle_sec: float | None = None,
                  poll_sec: float = _READ_POLL_SEC):
         self._store = store
-        self._claude_path = claude_path or shutil.which("claude") or "claude"
+        # JARVIS_CLAUDE_PATH mirrors brain.BrainConfig.from_env: it lets the
+        # same bridge (for example opencode_bridge.py) serve the run pipeline
+        # as the brain, without editing every call site.
+        self._claude_path = (claude_path or os.getenv("JARVIS_CLAUDE_PATH")
+                             or shutil.which("claude") or "claude")
         self._max_concurrent = max_concurrent
         self._grace_sec = grace_sec
         self._eof_grace_sec = eof_grace_sec
