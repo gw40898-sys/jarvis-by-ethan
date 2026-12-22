@@ -186,6 +186,15 @@ if "LIMIT" in msg and not model.startswith("ollama/"):
     import time as _t
     _t.sleep(60)
     sys.exit(1)
+if "TRANSPORT" in msg and not model.startswith("ollama/"):
+    # Measured 2026-12-21: transport retry event with nextRetryAt, then wait.
+    emit({"type": "retry", "sessionID": sid, "timestamp": 1000, "attempt": 1,
+          "nextRetryAt": 13000,
+          "error": {"type": "provider.transport",
+                    "message": "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"}})
+    import time as _t
+    _t.sleep(60)
+    sys.exit(1)
 emit({"type": "step_start", "sessionID": sid, "part": {"type": "step-start"}})
 if "TOOL" in msg:
     emit({"type": "tool_use", "sessionID": sid, "part": {
@@ -318,6 +327,19 @@ def test_retry_event_on_a_paused_free_limit_aborts_for_the_fallback():
     assert not tr2.saw_error and not tr2.abort
 
 
+def test_a_transport_retry_aborts_for_the_fallback():
+    line = '{"type":"retry","sessionID":"ses_x","timestamp":1000,"attempt":1,' \
+           '"nextRetryAt":13000,"error":{"type":"provider.transport",' \
+           '"message":"ECONNREFUSED: Unable to connect. Is the computer able to access the url?"}}'
+    tr, _ = _translate([line])
+    assert tr.saw_error and tr.abort
+    assert bridge.is_transport_error(tr.error_text)
+    assert not bridge.is_quota_error(tr.error_text)
+    assert bridge.should_fallback(tr.error_text)
+    assert bridge.should_fallback("Free usage limit reached")
+    assert not bridge.should_fallback("Model unavailable: nope/nope")
+
+
 def test_quota_detection_and_fallback_model(monkeypatch):
     assert bridge.is_quota_error("Free usage limit reached")
     assert bridge.is_quota_error("You've used today's free messages")
@@ -345,6 +367,25 @@ async def test_brain_falls_back_to_local_model_on_the_free_limit(tmp_path, monke
         result = await b.turn("LIMIT please")
         assert result.stop_reason == "result"
         assert "Echo: LIMIT please" in result.text
+    finally:
+        await b.stop()
+
+
+@pytest.mark.asyncio
+async def test_brain_falls_back_to_local_model_on_a_transport_error(tmp_path, monkeypatch):
+    import brain
+    _fake_opencode(tmp_path, monkeypatch)
+    monkeypatch.setenv("JARVIS_OPENCODE_FALLBACK_MODEL", "ollama/qwen3:8b")
+    home = tmp_path / "jarvis"
+    home.mkdir(parents=True, exist_ok=True)
+    cfg = brain.BrainConfig(home=home, claude_path=f"{sys.executable} {BRIDGE}",
+                            model="sonnet", turn_timeout=10.0, warmup_timeout=15.0)
+    b = brain.Brain(cfg)
+    try:
+        assert await b.start() is True
+        result = await b.turn("TRANSPORT please")
+        assert result.stop_reason == "result"
+        assert "Echo: TRANSPORT please" in result.text
     finally:
         await b.stop()
 

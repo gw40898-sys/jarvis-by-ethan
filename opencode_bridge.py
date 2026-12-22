@@ -359,9 +359,25 @@ class Translator:
             after_ms = ev.get("retryAfterMs", err.get("retryAfterMs", 0))
             long_wait = (isinstance(after_ms, (int, float))
                          and not isinstance(after_ms, bool) and after_ms >= 30000)
-            if is_quota_error(f"{message} {err_type}") or long_wait:
+            # Newer retry events carry `nextRetryAt` (epoch ms) instead of a
+            # delay.  Measure it against the event's own `timestamp`.
+            next_at = ev.get("nextRetryAt")
+            stamp = ev.get("timestamp")
+            if (isinstance(next_at, (int, float)) and isinstance(stamp, (int, float))
+                    and not isinstance(next_at, bool) and not isinstance(stamp, bool)
+                    and next_at - stamp >= 30000):
+                long_wait = True
+            # A transport failure (ECONNREFUSED and friends) is not going to
+            # heal by waiting: the provider endpoint is not reachable from
+            # this machine at all.  Measured live on 2026-12-21: the default
+            # free model retried `provider.transport ECONNREFUSED` every ~9s
+            # until JARVIS's warm-up gave up.  Abort at once and use the
+            # local fallback instead.
+            if (is_quota_error(f"{message} {err_type}")
+                    or is_transport_error(f"{message} {err_type}")
+                    or long_wait):
                 self.saw_error = True
-                self.error_text = message or "rate limited"
+                self.error_text = message or err_type or "provider unavailable"
                 self.abort = True
         # step_start, reasoning and unknown types produce nothing.
         return events
@@ -439,6 +455,24 @@ def is_quota_error(text: str) -> bool:
     """True when OpenCode refused because a usage/day limit was reached."""
     low = (text or "").lower()
     return any(marker in low for marker in _QUOTA_MARKERS)
+
+
+_TRANSPORT_MARKERS = (
+    "econnrefused", "econnreset", "enotfound", "ehostunreach", "etimedout",
+    "unable to connect", "connection refused", "connect failed",
+    "provider.transport", "fetch failed",
+)
+
+
+def is_transport_error(text: str) -> bool:
+    """True when the provider endpoint could not be reached at all."""
+    low = (text or "").lower()
+    return any(marker in low for marker in _TRANSPORT_MARKERS)
+
+
+def should_fallback(text: str) -> bool:
+    """Whether a failed attempt is one the local fallback model can replace."""
+    return is_quota_error(text) or is_transport_error(text)
 
 
 def fallback_model(current: str) -> str:
@@ -598,8 +632,8 @@ def main(argv: list[str] | None = None) -> int:
             if translator.session_id:
                 session_arg = translator.session_id
             fb = fallback_model(model)
-            if translator.saw_error and is_quota_error(translator.error_text) and fb:
-                print(f"opencode: limit error on {model or 'the default model'}; "
+            if translator.saw_error and should_fallback(translator.error_text) and fb:
+                print(f"opencode: provider error on {model or 'the default model'}; "
                       f"retrying on {fb}", file=sys.stderr)
                 translator.begin_turn()
                 translator.model_label = fb
@@ -630,8 +664,8 @@ def main(argv: list[str] | None = None) -> int:
 
     rc, stderr = _attempt(model, session_arg, fork, opts["auto"], prompt, cwd, translator)
     fb = fallback_model(model)
-    if translator.saw_error and is_quota_error(translator.error_text) and fb:
-        print(f"opencode: limit error on {model or 'the default model'}; "
+    if translator.saw_error and should_fallback(translator.error_text) and fb:
+        print(f"opencode: provider error on {model or 'the default model'}; "
               f"retrying on {fb}", file=sys.stderr)
         if translator.session_id:
             session_arg = translator.session_id
