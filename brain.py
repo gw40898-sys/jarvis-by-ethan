@@ -176,12 +176,18 @@ WARMUP_TEXT = "(system) Warm-up. Reply with exactly: OK"
 # restart on something that really was permanent.
 _FATAL_AUTH_PATTERN = re.compile(r"failed to authenticate|oauth", re.IGNORECASE)
 
+# A local model (ollama/...) cannot answer while Ollama is not running, and
+# restarts cannot start Ollama: stop and say so plainly, with the remedy.
+_FATAL_OLLAMA_PATTERN = re.compile(r"ollama is not running", re.IGNORECASE)
+
 
 def _classify_fatal_failure(error_text: Optional[str]) -> Optional[str]:
-    """A short machine-readable cause (e.g. "auth") for a warm-up failure's
-    raw error text, or None if it should be treated as transient."""
+    """A short machine-readable cause (e.g. "auth", "ollama") for a warm-up
+    failure's raw error text, or None if it should be treated as transient."""
     if error_text and _FATAL_AUTH_PATTERN.search(error_text):
         return "auth"
+    if error_text and _FATAL_OLLAMA_PATTERN.search(error_text):
+        return "ollama"
     return None
 
 # The spec's bound on what one generation may hand the next. It is prepended
@@ -853,7 +859,8 @@ class Brain:
             # burned on a condition retrying cannot fix. Never fatal mid-
             # rotation: the caller there still has a working predecessor to
             # fall back to, which is a different, non-budget-burning path.
-            fatal_reason = None if rotating else _classify_fatal_failure(warm.error)
+            fatal_reason = None if rotating else _classify_fatal_failure(
+                f"{warm.error or ''} {why}")
             if proc.returncode is None:
                 self._kill(proc)          # never leave a half-started child behind
             if self._stopping and proc is self._proc:

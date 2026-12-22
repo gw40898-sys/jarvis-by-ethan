@@ -482,6 +482,91 @@ def _check_anthropic_key_leftover_sync() -> Check:
     )
 
 
+# ── local Ollama model ───────────────────────────────────────────────────
+
+# A local model (ollama/...) has no cloud to fall back on: when Ollama is not
+# running, every turn fails with ECONNREFUSED.  Probe it at startup so the log
+# names the cause instead of leaving a raw connection error.
+
+def _local_ollama_models() -> list[str]:
+    """The ollama/... models JARVIS is configured to run locally."""
+    models: list[str] = []
+    for key in ("JARVIS_OPENCODE_MODEL", "JARVIS_OPENCODE_FALLBACK_MODEL"):
+        name = (os.getenv(key) or "").strip()
+        if name.lower().startswith("ollama/") and name not in models:
+            models.append(name)
+    return models
+
+
+def _ollama_host() -> str:
+    host = (os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434").strip().rstrip("/")
+    if "://" not in host:
+        host = "http://" + host
+    return host
+
+
+def _ollama_tags(url: str, timeout: float = 2.0) -> tuple[bool, list[str], str]:
+    """GET {url}/api/tags. Never raises: (reachable, model names, error text)."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as e:
+        return False, [], str(e)
+    names: list[str] = []
+    entries = data.get("models") if isinstance(data, dict) else None
+    for entry in entries or []:
+        if isinstance(entry, dict):
+            for key in ("name", "model"):
+                if isinstance(entry.get(key), str):
+                    names.append(entry[key])
+    return True, names, ""
+
+
+def _ollama_model_present(tag: str, models: list[str]) -> bool:
+    for m in models:
+        if m == tag or m == tag + ":latest":
+            return True
+        if ":" not in tag and m.split(":", 1)[0] == tag:
+            return True
+    return False
+
+
+def _check_ollama_local_model_sync() -> Check:
+    """Every configured ollama/... model is reachable and downloaded."""
+    wanted = _local_ollama_models()
+    if not wanted:
+        return Check(name="ollama_local_model", status=STATUS_OK,
+                     message="No local Ollama model is configured.")
+    host = _ollama_host()
+    reachable, models, err = _ollama_tags(host)
+    if not reachable:
+        return Check(
+            name="ollama_local_model",
+            status=STATUS_FAIL,
+            message=(f"Ollama is NOT running at {host} -- the local model "
+                     f"({', '.join(wanted)}) cannot answer. ({err})"),
+            remedy=("Start Ollama: run `ollama serve` in a Terminal window, wait a "
+                    "few seconds, then restart JARVIS."),
+        )
+    missing = [w for w in wanted
+               if not _ollama_model_present(w.split("/", 1)[1], models)]
+    if missing:
+        pulls = " ; ".join(f"ollama pull {m.split('/', 1)[1]}" for m in missing)
+        return Check(
+            name="ollama_local_model",
+            status=STATUS_FAIL,
+            message=(f"Ollama is running at {host}, but these models are not "
+                     f"downloaded: {', '.join(missing)}."),
+            remedy=f"Run: {pulls} -- then restart JARVIS.",
+        )
+    return Check(
+        name="ollama_local_model",
+        status=STATUS_OK,
+        message=f"Ollama is running at {host}; {', '.join(wanted)} is downloaded.",
+    )
+
+
 def _settings_path() -> Path:
     """Where the CLI's user settings.json lives.
 
@@ -628,7 +713,8 @@ def enable_cross_session_inbound() -> tuple[bool, str]:
 
 _ASYNC_CHECKS = (_check_claude_cli, _check_claude_login, _check_accessibility)
 _SYNC_CHECKS = (_check_fish_api_key_sync, _check_anthropic_key_leftover_sync,
-                _check_cross_session_inbound_sync, _check_screen_recording_sync)
+                _check_cross_session_inbound_sync, _check_screen_recording_sync,
+                _check_ollama_local_model_sync)
 
 
 async def _run_one(fn, *, is_async: bool, timeout: float) -> Check:
@@ -699,6 +785,12 @@ def _phrase_for(check: Check) -> str:
         return "there's a leftover Anthropic API key in the environment"
     if name == "cross_session_inbound":
         return "cross-session steering isn't enabled"
+    if name == "ollama_local_model":
+        if "NOT running" in msg:
+            return "Ollama isn't running, so my local model can't answer — start it by running ollama serve in a Terminal"
+        if "not downloaded" in msg:
+            return "a local model I need isn't downloaded — run ollama pull for it"
+        return "my local Ollama model couldn't be checked"
     return check.message
 
 

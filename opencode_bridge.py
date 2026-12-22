@@ -475,6 +475,35 @@ def should_fallback(text: str) -> bool:
     return is_quota_error(text) or is_transport_error(text)
 
 
+def ollama_base_url() -> str:
+    host = (os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434").strip().rstrip("/")
+    if "://" not in host:
+        host = "http://" + host
+    return host
+
+
+def note_ollama_unreachable(translator: "Translator", model: str) -> bool:
+    """Replace a raw connection error from a local Ollama model with a clear one.
+
+    When Ollama is not running, OpenCode reports a bare provider.transport
+    ECONNREFUSED.  Name the real cause and the remedy, so the brain log and
+    the voice message tell the user what to do (run `ollama serve`).
+    """
+    if not (model or "").lower().startswith("ollama/"):
+        return False
+    if not translator.saw_error or not is_transport_error(translator.error_text):
+        return False
+    first = (translator.error_text or "").strip().splitlines()[0][:200]
+    msg = (f"Ollama is not running at {ollama_base_url()} ({first}); the local "
+           f"model {model} cannot answer. Start it with: ollama serve")
+    translator.error_text = msg
+    try:
+        print(f"opencode: {msg}", file=sys.stderr)
+    except OSError:
+        pass
+    return True
+
+
 def fallback_model(current: str) -> str:
     """The model to retry on after a quota error, or "".
 
@@ -641,6 +670,7 @@ def main(argv: list[str] | None = None) -> int:
                                       prompt, cwd, translator)
                 if translator.session_id:
                     session_arg = translator.session_id
+            note_ollama_unreachable(translator, fb if fb else model)
             _emit_result(translator, rc, stderr)
         return 0
 
@@ -673,6 +703,7 @@ def main(argv: list[str] | None = None) -> int:
         translator.model_label = fb
         rc, stderr = _attempt(fb, session_arg, False, opts["auto"],
                               prompt, cwd, translator)
+    note_ollama_unreachable(translator, fb if fb else model)
     _emit_result(translator, rc, stderr)
     if session_key and translator.session_id:
         mapping = _load_session_map()

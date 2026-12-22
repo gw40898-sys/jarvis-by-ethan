@@ -186,6 +186,12 @@ if "LIMIT" in msg and not model.startswith("ollama/"):
     import time as _t
     _t.sleep(60)
     sys.exit(1)
+if "OLLAMA_DOWN" in msg:
+    emit({"type": "retry", "sessionID": sid, "timestamp": 1000, "attempt": 1,
+          "nextRetryAt": 13000,
+          "error": {"type": "provider.transport",
+                    "message": "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"}})
+    sys.exit(1)
 if "TRANSPORT" in msg and not model.startswith("ollama/"):
     # Measured 2026-12-21: transport retry event with nextRetryAt, then wait.
     emit({"type": "retry", "sessionID": sid, "timestamp": 1000, "attempt": 1,
@@ -338,6 +344,46 @@ def test_a_transport_retry_aborts_for_the_fallback():
     assert bridge.should_fallback(tr.error_text)
     assert bridge.should_fallback("Free usage limit reached")
     assert not bridge.should_fallback("Model unavailable: nope/nope")
+
+
+def test_ollama_down_error_names_the_cause_and_remedy():
+    tr = bridge.Translator(model_label="ollama/qwen3:8b", tools=[], servers=[])
+    tr.saw_error = True
+    tr.error_text = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
+    assert bridge.note_ollama_unreachable(tr, "ollama/qwen3:8b") is True
+    assert "Ollama is not running" in tr.error_text
+    assert "ollama serve" in tr.error_text
+    # A cloud model's transport error is left exactly as it was.
+    tr2 = bridge.Translator(model_label="x", tools=[], servers=[])
+    tr2.saw_error = True
+    tr2.error_text = "ECONNREFUSED"
+    assert bridge.note_ollama_unreachable(tr2, "opencode/free") is False
+    assert tr2.error_text == "ECONNREFUSED"
+
+
+def test_fatal_failure_classifies_ollama_down():
+    import brain
+    assert brain._classify_fatal_failure(
+        "opencode: Ollama is not running at http://127.0.0.1:11434 (refused)") == "ollama"
+    assert brain._classify_fatal_failure("timeout; stderr: provider error") is None
+
+
+def test_fallback_that_finds_ollama_down_says_so(tmp_path, monkeypatch):
+    import subprocess
+    _fake_opencode(tmp_path, monkeypatch)
+    monkeypatch.setenv("JARVIS_OPENCODE_FALLBACK_MODEL", "ollama/qwen3:8b")
+    msg = json.dumps({"type": "user", "message": {"role": "user",
+                                                 "content": "OLLAMA_DOWN please"}})
+    proc = subprocess.run(
+        [sys.executable, str(BRIDGE), "-p", "--input-format", "stream-json",
+         "--output-format", "stream-json"],
+        input=msg + "\n", capture_output=True, text=True, timeout=30)
+    assert "Ollama is not running" in proc.stderr
+    assert "ollama serve" in proc.stderr
+    results = [json.loads(l) for l in proc.stdout.splitlines() if l.strip()]
+    result = [r for r in results if r.get("type") == "result"][-1]
+    assert result["is_error"] is True
+    assert "Ollama is not running" in result["result"]
 
 
 def test_quota_detection_and_fallback_model(monkeypatch):

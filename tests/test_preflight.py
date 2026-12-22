@@ -396,6 +396,51 @@ def test_fish_api_key_absent(monkeypatch):
     assert check.remedy
 
 
+# --- local Ollama model --------------------------------------------------------
+
+
+def test_ollama_check_ok_when_no_local_model_configured(monkeypatch):
+    monkeypatch.delenv("JARVIS_OPENCODE_MODEL", raising=False)
+    monkeypatch.delenv("JARVIS_OPENCODE_FALLBACK_MODEL", raising=False)
+    check = preflight._check_ollama_local_model_sync()
+    assert check.status == STATUS_OK
+    assert "No local Ollama model" in check.message
+
+
+def test_ollama_check_fails_clearly_when_not_running(monkeypatch):
+    monkeypatch.delenv("JARVIS_OPENCODE_MODEL", raising=False)
+    monkeypatch.setenv("JARVIS_OPENCODE_FALLBACK_MODEL", "ollama/qwen2.5:7b")
+    monkeypatch.setattr(preflight, "_ollama_tags",
+                        lambda url, timeout=2.0: (False, [], "Connection refused"))
+    check = preflight._check_ollama_local_model_sync()
+    assert check.status == STATUS_FAIL
+    assert "NOT running" in check.message
+    assert "ollama/qwen2.5:7b" in check.message
+    assert "ollama serve" in (check.remedy or "")
+    assert "ollama serve" in preflight._phrase_for(check)
+
+
+def test_ollama_check_fails_when_model_not_downloaded(monkeypatch):
+    monkeypatch.delenv("JARVIS_OPENCODE_MODEL", raising=False)
+    monkeypatch.setenv("JARVIS_OPENCODE_FALLBACK_MODEL", "ollama/qwen2.5:7b")
+    monkeypatch.setattr(preflight, "_ollama_tags",
+                        lambda url, timeout=2.0: (True, ["qwen3:8b"], ""))
+    check = preflight._check_ollama_local_model_sync()
+    assert check.status == STATUS_FAIL
+    assert "not downloaded" in check.message
+    assert "ollama pull qwen2.5:7b" in (check.remedy or "")
+
+
+def test_ollama_check_ok_when_running_and_downloaded(monkeypatch):
+    monkeypatch.delenv("JARVIS_OPENCODE_MODEL", raising=False)
+    monkeypatch.setenv("JARVIS_OPENCODE_FALLBACK_MODEL", "ollama/qwen2.5:7b")
+    monkeypatch.setattr(preflight, "_ollama_tags",
+                        lambda url, timeout=2.0: (True, ["qwen2.5:7b"], ""))
+    check = preflight._check_ollama_local_model_sync()
+    assert check.status == STATUS_OK
+    assert "qwen2.5:7b" in check.message
+
+
 # --- leftover ANTHROPIC_* ------------------------------------------------------
 
 def test_leftover_anthropic_key_warns(monkeypatch):
@@ -524,6 +569,7 @@ async def test_run_checks_runs_all_registered_checks(monkeypatch):
     assert names == {
         "claude_cli", "claude_login", "accessibility", "screen_recording",
         "fish_api_key", "anthropic_key_leftover", "cross_session_inbound",
+        "ollama_local_model",
     }
 
 

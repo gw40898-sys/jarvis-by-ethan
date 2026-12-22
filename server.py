@@ -655,6 +655,20 @@ _AUTH_BRAIN_DOWN_LINE = ("Claude Code's login has expired, sir — run `claude` 
                         "terminal and log in, then restart me.")
 _AUTH_REMEDY_LOG_LINE = ("brain: giving up — Claude Code's OAuth login has expired. "
                          "Remedy: run `claude` in a terminal and log in, then restart JARVIS.")
+_OLLAMA_BRAIN_DOWN_LINE = ("Ollama isn't running, sir — my local model can't answer. "
+                          "Run `ollama serve` in a terminal, then restart me.")
+_OLLAMA_REMEDY_LOG_LINE = ("brain: giving up — Ollama is not running. "
+                           "Remedy: run `ollama serve` in a terminal, wait a few seconds, "
+                           "then restart JARVIS.")
+_BRAIN_DOWN_LINES = {
+    "auth": ("Claude Code's login has expired, sir — run `claude` in a "
+             "terminal and log in, then restart me."),
+    "ollama": _OLLAMA_BRAIN_DOWN_LINE,
+}
+_BRAIN_DOWN_LOG_LINES = {
+    "auth": _AUTH_REMEDY_LOG_LINE,
+    "ollama": _OLLAMA_REMEDY_LOG_LINE,
+}
 
 # "Say that again" before JARVIS has said anything this session (or after
 # whatever he last said has aged out of history): there is nothing held to
@@ -700,10 +714,10 @@ def _action_words(text: str) -> list[str]:
 
 
 async def _on_brain_state(state: str, info: dict) -> None:
-    if state == "failed" and info.get("failure_reason") == "auth":
+    if state == "failed" and info.get("failure_reason") in _BRAIN_DOWN_LOG_LINES:
         # At ERROR level, visible in the terminal the user is already
         # looking at, regardless of whether speech itself is available.
-        log.error(_AUTH_REMEDY_LOG_LINE)
+        log.error(_BRAIN_DOWN_LOG_LINES[info.get("failure_reason")])
     if speech is None:
         return
     if state == "restarting":
@@ -712,8 +726,8 @@ async def _on_brain_state(state: str, info: dict) -> None:
             _brain_notice_at["restarting"] = now
             await speech.say("Rebooting my language systems, one moment.", Priority.NORMAL)
     elif state == "failed":
-        line = (_AUTH_BRAIN_DOWN_LINE if info.get("failure_reason") == "auth"
-               else "My language systems are down, sir. Check the server log.")
+        line = _BRAIN_DOWN_LINES.get(info.get("failure_reason"),
+                                    "My language systems are down, sir. Check the server log.")
         await speech.say(line, Priority.URGENT, immediate=True)
     elif state == "rate_limited":
         await speech.say(f"I've hit the usage limit until {_fmt_reset(info.get('resets_at'))}, sir.",
@@ -1633,9 +1647,8 @@ async def _handle_utterance(text: str) -> None:
     await _voice_emit({"type": "status", "state": "thinking"})
     if not brain_instance.ready:
         if brain_instance.failed:
-            line = (_AUTH_BRAIN_DOWN_LINE
-                    if getattr(brain_instance, "failure_reason", None) == "auth"
-                    else "My language systems are down, sir.")
+            line = _BRAIN_DOWN_LINES.get(getattr(brain_instance, "failure_reason", None),
+                                         "My language systems are down, sir.")
         else:
             line = "One moment, sir — my language systems are still starting."
         await speech.say(line, Priority.NORMAL)
