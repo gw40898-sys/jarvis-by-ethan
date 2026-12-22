@@ -312,6 +312,7 @@ class BrainConfig:
             effort=os.getenv("JARVIS_BRAIN_EFFORT", "low"),
             claude_path=os.getenv("JARVIS_CLAUDE_PATH") or None,
             turn_timeout=float(os.getenv("JARVIS_BRAIN_TURN_TIMEOUT", "90")),
+            warmup_timeout=float(os.getenv("JARVIS_BRAIN_WARMUP_TIMEOUT", "45")),
             context_budget=int(os.getenv("JARVIS_BRAIN_CONTEXT_BUDGET", "120000")),
             user_name=os.getenv("USER_NAME", ""),
         )
@@ -409,6 +410,9 @@ class Brain:
         self._restart_task: Optional[asyncio.Task] = None
         self._spawn_lock = asyncio.Lock()
         self._stderr_task: Optional[asyncio.Task] = None
+        # The last few stderr lines from the child, so a warm-up failure can
+        # say WHY instead of a bare "timeout".  The full stream stays at debug.
+        self._recent_stderr: list[str] = []
         self._bg_tasks: set[asyncio.Task] = set()
         self._state_cbs: list[StateCallback] = []
         self.session_id: Optional[str] = None
@@ -825,6 +829,7 @@ class Brain:
             await self._emit("failed", reason=str(e))
             return False
         self._proc = proc
+        self._recent_stderr = []
         self._reader = asyncio.create_task(self._read_stdout(proc))
         self._stderr_task = asyncio.create_task(self._drain_stderr(proc))
         run_warmup = self._turn_locked if rotating else self._turn
@@ -836,6 +841,8 @@ class Brain:
             why = "stopping" if self._stopping else warm.stop_reason
             if warm.error:
                 why = f"{why}: {warm.error}"
+            if self._recent_stderr:
+                why += "; stderr: " + " | ".join(self._recent_stderr[-5:])
             log.error(f"brain: warm-up failed ({why})")
             # A fatal cause (an expired login) can never be healed by retrying:
             # classify it BEFORE the kill below, whose process-exit lets
@@ -1214,7 +1221,11 @@ class Brain:
                     continue
                 if not raw:
                     return
-                log.debug(f"brain stderr: {raw.decode(errors='replace').rstrip()}")
+                line = raw.decode(errors='replace').rstrip()
+                if line:
+                    self._recent_stderr.append(line[:500])
+                    del self._recent_stderr[:-20]
+                log.debug(f"brain stderr: {line}")
         except Exception as e:
             log.warning(f"brain: stderr reader stopped: {e}")
 

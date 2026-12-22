@@ -87,6 +87,9 @@ def test_model_defaults_to_sonnet_and_env_overrides(tmp_path, monkeypatch):
     assert brain.BrainConfig.from_env(tmp_path).model == "sonnet"
     monkeypatch.setenv("JARVIS_BRAIN_MODEL", "haiku")
     assert brain.BrainConfig.from_env(tmp_path).model == "haiku"
+    assert brain.BrainConfig.from_env(tmp_path).warmup_timeout == 45.0
+    monkeypatch.setenv("JARVIS_BRAIN_WARMUP_TIMEOUT", "180")
+    assert brain.BrainConfig.from_env(tmp_path).warmup_timeout == 180.0
 
 
 def test_child_env_scrubs_claude_code_vars(monkeypatch):
