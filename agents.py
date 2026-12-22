@@ -13,6 +13,7 @@ No new dependencies: subprocess + threads + JSON files.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -30,10 +31,12 @@ log = logging.getLogger("jarvis.agents")
 
 _COMMON = (
     "Keep answers short, practical and plain. Use active voice and common "
-    "words. No filler. If a fact depends on the live market or the web and "
-    "you have web tools, use them; say plainly what you are unsure of. "
-    "Never invent the owner's store numbers. If key details are missing, "
-    "ask one short question instead of guessing."
+    "words. No filler. You have no live web search in this setup: never say "
+    "you searched the web or claim a live price or trend is current. Answer "
+    "from what you know, say plainly what you are unsure of, and when a live "
+    "check is needed say what to look up and what facts or numbers you need "
+    "from the owner. Never invent the owner's store numbers. If key details "
+    "are missing, ask one short question instead of guessing."
 )
 
 DEFAULT_AGENTS: list[dict] = [
@@ -47,7 +50,9 @@ DEFAULT_AGENTS: list[dict] = [
             "Find and judge product opportunities: demand, competition, "
             "seasonality, likely price range, margin range, risks, and a cheap "
             "way to test. Give a short ranked list, one line of reasoning per "
-            "item. Search the web when you can. " + _COMMON
+            "item. When the owner asks for ideas without live data, give "
+            "practical candidates from what you know and say a live check "
+            "is needed to confirm them. " + _COMMON
         ),
     },
     {
@@ -149,6 +154,42 @@ class AgentManager:
         home = Path(base) / "agents"
         home.mkdir(parents=True, exist_ok=True)
         return home
+
+    def _ensure_opencode_config(self) -> None:
+        """Tell OpenCode not to offer agents a web search it cannot run.
+
+        OpenCode 2.6.6 answers its first web search with a provider picker,
+        which a non-interactive run cannot answer, so the model gets back
+        "Cancelled a request for input this run cannot answer: Web Search"
+        and the task looks failed.  `websearch: false` removes the tool from
+        the model's tools, so the agent just answers from its knowledge.
+        Any other opencode.json keys already in this folder are kept.
+        """
+        path = self._home() / "opencode.json"
+        data: dict = {}
+        try:
+            loaded = json.loads(path.read_text())
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            pass
+        wanted = {
+            "$schema": "https://opencode.ai/config.json",
+            "websearch": False,
+        }
+        rules = [
+            {"action": "websearch", "resource": "*", "effect": "deny"},
+            {"action": "question", "resource": "*", "effect": "deny"},
+        ]
+        if (all(data.get(k) == v for k, v in wanted.items())
+                and data.get("permissions") == rules):
+            return
+        data.update(wanted)
+        data["permissions"] = rules
+        try:
+            path.write_text(json.dumps(data, indent=2))
+        except OSError as e:
+            log.warning("could not write %s: %s", path, e)
 
     def _claude(self) -> str:
         return (self._claude_path or os.getenv("JARVIS_CLAUDE_PATH")
@@ -377,34 +418,45 @@ class AgentManager:
             self._publish({"type": "agent_job", "job": job})
         return job
 
-    def _session_args(self, agent_id: str) -> list[str]:
-        """Reuse one session per agent, so an agent remembers its work."""
+    def _session_args(self, agent: dict) -> list[str]:
+        """Reuse one session per agent, so an agent remembers its work.
+
+        When the agent's instructions change, a fresh session starts: the
+        old transcript may hold a failed action (a web search it was refused)
+        that the model would otherwise keep repeating.
+        """
+        agent_id = agent["id"]
+        rev = hashlib.sha1(agent["prompt"].encode("utf-8")).hexdigest()[:12]
         with self._lock:
             sessions = self._session_map()
             entry = sessions.get(agent_id)
-            if not isinstance(entry, dict) or not entry.get("id"):
-                entry = {"id": str(uuid.uuid4()), "used": False}
+            if (not isinstance(entry, dict) or not entry.get("id")
+                    or entry.get("rev") != rev):
+                entry = {"id": str(uuid.uuid4()), "used": False, "rev": rev}
                 sessions[agent_id] = entry
                 self._save_sessions()
             sid = str(entry["id"])
             used = bool(entry.get("used"))
         return (["--resume", sid] if used else ["--session-id", sid])
 
-    def _mark_session_used(self, agent_id: str) -> None:
+    def _mark_session_used(self, agent: dict) -> None:
+        rev = hashlib.sha1(agent["prompt"].encode("utf-8")).hexdigest()[:12]
         with self._lock:
             sessions = self._session_map()
-            entry = sessions.get(agent_id)
+            entry = sessions.get(agent["id"])
             if isinstance(entry, dict):
                 entry["used"] = True
+                entry["rev"] = rev
                 self._save_sessions()
 
     def _run(self, job_id: str, agent: dict, prompt: str) -> None:
         gate = self._gate()
         with gate:
             self._update(job_id, status="running", started_at=time.time())
+            self._ensure_opencode_config()
             cmd = shlex.split(self._claude()) + [
                 "-p", "--output-format", "json",
-                *self._session_args(agent["id"]),
+                *self._session_args(agent),
                 "--append-system-prompt", agent["prompt"],
             ]
             if os.getenv("JARVIS_SKIP_PERMISSIONS", "true").lower() not in (
@@ -434,7 +486,7 @@ class AgentManager:
                              reply=reply[:JOB_PREVIEW_CHARS],
                              ended_at=time.time(), duration_sec=duration)
             else:
-                self._mark_session_used(agent["id"])
+                self._mark_session_used(agent)
                 self._update(job_id, status="done",
                              reply=reply[:JOB_PREVIEW_CHARS] or "(no reply)",
                              ended_at=time.time(), duration_sec=duration)

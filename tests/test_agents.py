@@ -100,6 +100,31 @@ def test_second_task_resumes_the_agents_own_session(fake_agent):
     assert sid != other_sid
 
 
+def test_agents_disable_web_search_in_their_opencode_config(fake_agent):
+    mgr, _ = fake_agent
+    job = mgr.start("scout", "Find three trending gift ideas")
+    _wait(mgr, job["id"])
+    cfg = json.loads((mgr._home() / "opencode.json").read_text())
+    assert cfg["websearch"] is False
+    rules = {r["action"]: r["effect"] for r in cfg["permissions"]}
+    assert rules["websearch"] == "deny"
+    assert rules["question"] == "deny"
+
+
+def test_a_changed_instruction_starts_a_fresh_session(fake_agent):
+    mgr, _ = fake_agent
+    agent = mgr.get_agent("scout")
+    first = mgr._session_args(agent)
+    mgr._mark_session_used(agent)
+    again = mgr._session_args(agent)
+    assert first[0] == "--session-id"
+    assert again[0] == "--resume" and again[1] == first[1]
+
+    edited = dict(agent, prompt=agent["prompt"] + " New rule.")
+    fresh = mgr._session_args(edited)
+    assert fresh[0] == "--session-id" and fresh[1] != first[1]
+
+
 def test_an_error_result_is_recorded_as_an_error(fake_agent):
     mgr, _ = fake_agent
     job = mgr.start("pitch", "FAIL please")
