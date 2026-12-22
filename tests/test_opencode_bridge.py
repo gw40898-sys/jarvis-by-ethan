@@ -177,6 +177,11 @@ if "FAIL" in msg:
     emit({"type": "error", "sessionID": sid,
           "error": {"type": "provider.no-route", "message": "Model unavailable: nope/nope"}})
     sys.exit(1)
+model = args[args.index("--model") + 1] if "--model" in args else ""
+if "LIMIT" in msg and not model.startswith("ollama/"):
+    emit({"type": "error", "sessionID": sid,
+          "error": {"type": "provider.rate_limit", "message": "Free usage limit reached. Try again later."}})
+    sys.exit(1)
 emit({"type": "step_start", "sessionID": sid, "part": {"type": "step-start"}})
 if "TOOL" in msg:
     emit({"type": "tool_use", "sessionID": sid, "part": {
@@ -289,6 +294,37 @@ async def test_run_executor_reports_opencode_error_as_failed_run(run_env, monkey
     row = await ex.wait_for(run_id, timeout=20)
     assert row["status"] == store.RunStatus.FAILED
     assert "Model unavailable" in row["error"]
+
+
+def test_quota_detection_and_fallback_model(monkeypatch):
+    assert bridge.is_quota_error("Free usage limit reached")
+    assert bridge.is_quota_error("You've used today's free messages")
+    assert bridge.is_quota_error("HTTP 429 Too Many Requests")
+    assert not bridge.is_quota_error("Model unavailable: nope/nope")
+    monkeypatch.delenv("JARVIS_OPENCODE_FALLBACK_MODEL", raising=False)
+    assert bridge.fallback_model("opencode/minimax-m3.1-flash-free") == ""
+    monkeypatch.setenv("JARVIS_OPENCODE_FALLBACK_MODEL", "ollama/qwen3:8b")
+    assert bridge.fallback_model("opencode/minimax-m3.1-flash-free") == "ollama/qwen3:8b"
+    assert bridge.fallback_model("ollama/qwen3:8b") == ""
+
+
+@pytest.mark.asyncio
+async def test_brain_falls_back_to_local_model_on_the_free_limit(tmp_path, monkeypatch):
+    import brain
+    _fake_opencode(tmp_path, monkeypatch)
+    monkeypatch.setenv("JARVIS_OPENCODE_FALLBACK_MODEL", "ollama/qwen3:8b")
+    home = tmp_path / "jarvis"
+    home.mkdir(parents=True, exist_ok=True)
+    cfg = brain.BrainConfig(home=home, claude_path=f"{sys.executable} {BRIDGE}",
+                            model="sonnet", turn_timeout=10.0, warmup_timeout=15.0)
+    b = brain.Brain(cfg)
+    try:
+        assert await b.start() is True
+        result = await b.turn("LIMIT please")
+        assert result.stop_reason == "result"
+        assert "Echo: LIMIT please" in result.text
+    finally:
+        await b.stop()
 
 
 def test_run_executor_honours_jarvis_claude_path(run_env, monkeypatch):

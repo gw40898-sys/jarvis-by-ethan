@@ -17,6 +17,10 @@ OpenCode settings (environment):
                            JARVIS's own model name is not already provider/model
                            (for example ollama/qwen3:8b).  Unset: OpenCode picks
                            its own default model.
+    JARVIS_OPENCODE_FALLBACK_MODEL
+                           model to retry on when OpenCode refuses with a
+                           quota/limit error (for example ollama/qwen3:8b, a
+                           local model with no limit).  Unset: no retry.
 
 Measured against OpenCode 2.6.6 (`opencode run --format json`, 2026-12-21):
 step_start, text, tool_use, step_finish; error as {"type":"error",...} with
@@ -407,6 +411,38 @@ def resolve_model(requested: str | None) -> str:
     return (os.getenv("JARVIS_OPENCODE_MODEL") or "").strip()
 
 
+_QUOTA_MARKERS = ("usage limit", "free messages", "rate limit", "rate-limit",
+                  "quota", "too many requests", "429")
+
+
+def is_quota_error(text: str) -> bool:
+    """True when OpenCode refused because a usage/day limit was reached."""
+    low = (text or "").lower()
+    return any(marker in low for marker in _QUOTA_MARKERS)
+
+
+def fallback_model(current: str) -> str:
+    """The model to retry on after a quota error, or "".
+
+    OpenCode's free limit is shared by every free model and resets on a daily
+    clock, so another free model does not help.  JARVIS_OPENCODE_FALLBACK_MODEL
+    is usually a local model (ollama/qwen3:8b): it has no limit and is always
+    there.  When it equals the model already in use, there is nothing to try.
+    """
+    fb = (os.getenv("JARVIS_OPENCODE_FALLBACK_MODEL") or "").strip()
+    return fb if fb and fb != current else ""
+
+
+def _attempt(model: str, session: str, fork: bool, auto: bool,
+             prompt: str, cwd: Path, translator: "Translator") -> tuple[int, str]:
+    cmd = build_cmd(model, session, fork, auto, prompt)
+    try:
+        return run_opencode(
+            cmd, cwd, lambda ev: [_emit(x) for x in translator.handle(ev)])
+    except OSError as e:
+        return 127, f"could not start opencode: {e}"
+
+
 def build_cmd(model: str, session: str, fork: bool, auto: bool,
               message: str) -> list[str]:
     exe = (os.getenv("JARVIS_OPENCODE_BIN") or "opencode").strip()
@@ -525,14 +561,21 @@ def main(argv: list[str] | None = None) -> int:
             prompt = _wrap_system(text, opts["system_prompt"]) if first_turn else text
             first_turn = False
             translator.begin_turn()
-            cmd = build_cmd(model, session_arg, False, opts["auto"], prompt)
-            try:
-                rc, stderr = run_opencode(
-                    cmd, cwd, lambda ev: [_emit(x) for x in translator.handle(ev)])
-            except OSError as e:
-                rc, stderr = 127, f"could not start opencode: {e}"
+            translator.model_label = model or (opts["model"] or "opencode")
+            rc, stderr = _attempt(model, session_arg, False, opts["auto"],
+                                  prompt, cwd, translator)
             if translator.session_id:
                 session_arg = translator.session_id
+            fb = fallback_model(model)
+            if translator.saw_error and is_quota_error(translator.error_text) and fb:
+                print(f"opencode: limit error on {model or 'the default model'}; "
+                      f"retrying on {fb}", file=sys.stderr)
+                translator.begin_turn()
+                translator.model_label = fb
+                rc, stderr = _attempt(fb, session_arg, False, opts["auto"],
+                                      prompt, cwd, translator)
+                if translator.session_id:
+                    session_arg = translator.session_id
             _emit_result(translator, rc, stderr)
         return 0
 
@@ -554,12 +597,17 @@ def main(argv: list[str] | None = None) -> int:
             session_arg = mapped
             fork = bool(opts["fork"])
 
-    cmd = build_cmd(model, session_arg, fork, opts["auto"], prompt)
-    try:
-        rc, stderr = run_opencode(
-            cmd, cwd, lambda ev: [_emit(x) for x in translator.handle(ev)])
-    except OSError as e:
-        rc, stderr = 127, f"could not start opencode: {e}"
+    rc, stderr = _attempt(model, session_arg, fork, opts["auto"], prompt, cwd, translator)
+    fb = fallback_model(model)
+    if translator.saw_error and is_quota_error(translator.error_text) and fb:
+        print(f"opencode: limit error on {model or 'the default model'}; "
+              f"retrying on {fb}", file=sys.stderr)
+        if translator.session_id:
+            session_arg = translator.session_id
+        translator.begin_turn()
+        translator.model_label = fb
+        rc, stderr = _attempt(fb, session_arg, False, opts["auto"],
+                              prompt, cwd, translator)
     _emit_result(translator, rc, stderr)
     if session_key and translator.session_id:
         mapping = _load_session_map()
