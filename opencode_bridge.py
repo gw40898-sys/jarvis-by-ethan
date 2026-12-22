@@ -254,6 +254,7 @@ class Translator:
         self.last_cache_read = 0
         self.error_text = ""
         self.saw_error = False
+        self.abort = False
         self.started = time.monotonic()
 
     def begin_turn(self) -> None:
@@ -344,6 +345,24 @@ class Translator:
             message = str(err.get("message") or err.get("type") or "OpenCode reported an error")
             self.saw_error = True
             self.error_text = _error_wording(message, str(err.get("type") or ""))
+        elif kind == "retry":
+            # OpenCode 2.6.6 does not exit on a free-limit refusal.  It prints
+            # {"type":"retry", ... "retryAfterMs":390000, "error":{...}} and
+            # waits for the provider to come back (measured: "the first comes
+            # back in about 6 minutes").  JARVIS is waiting for a reply and
+            # its warm-up times out long before that.  Treat a quota refusal
+            # or a long wait as a failure NOW and stop the child, so the
+            # fallback model can answer the turn.
+            err = ev.get("error") if isinstance(ev.get("error"), dict) else {}
+            message = str(err.get("message") or err.get("type") or "")
+            err_type = str(err.get("type") or "")
+            after_ms = ev.get("retryAfterMs", err.get("retryAfterMs", 0))
+            long_wait = (isinstance(after_ms, (int, float))
+                         and not isinstance(after_ms, bool) and after_ms >= 30000)
+            if is_quota_error(f"{message} {err_type}") or long_wait:
+                self.saw_error = True
+                self.error_text = message or "rate limited"
+                self.abort = True
         # step_start, reasoning and unknown types produce nothing.
         return events
 
@@ -411,8 +430,9 @@ def resolve_model(requested: str | None) -> str:
     return (os.getenv("JARVIS_OPENCODE_MODEL") or "").strip()
 
 
-_QUOTA_MARKERS = ("usage limit", "free messages", "rate limit", "rate-limit",
-                  "quota", "too many requests", "429")
+_QUOTA_MARKERS = ("usage limit", "free messages", "free limit", "paused by provider",
+                  "chain_exhausted", "rate limit", "rate-limit", "quota",
+                  "too many requests", "429")
 
 
 def is_quota_error(text: str) -> bool:
@@ -436,9 +456,14 @@ def fallback_model(current: str) -> str:
 def _attempt(model: str, session: str, fork: bool, auto: bool,
              prompt: str, cwd: Path, translator: "Translator") -> tuple[int, str]:
     cmd = build_cmd(model, session, fork, auto, prompt)
+
+    def on_event(ev: dict) -> bool:
+        for out in translator.handle(ev):
+            _emit(out)
+        return translator.abort
+
     try:
-        return run_opencode(
-            cmd, cwd, lambda ev: [_emit(x) for x in translator.handle(ev)])
+        return run_opencode(cmd, cwd, on_event)
     except OSError as e:
         return 127, f"could not start opencode: {e}"
 
@@ -460,7 +485,11 @@ def build_cmd(model: str, session: str, fork: bool, auto: bool,
 
 
 def run_opencode(cmd: list[str], cwd: Path, on_event) -> tuple[int, str]:
-    """Run one `opencode run`, feeding each JSON event to `on_event`."""
+    """Run one `opencode run`, feeding each JSON event to `on_event`.
+
+    When `on_event` returns True, stop the child at once: the caller has
+    seen a failure it will handle itself (a long rate-limit wait).
+    """
     proc = subprocess.Popen(
         cmd, cwd=str(cwd), stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -487,7 +516,9 @@ def run_opencode(cmd: list[str], cwd: Path, on_event) -> tuple[int, str]:
         except ValueError:
             continue
         if isinstance(ev, dict):
-            on_event(ev)
+            if on_event(ev):
+                proc.kill()
+                break
     rc = proc.wait()
     reader.join(timeout=2)
     return rc, "".join(err_chunks)[-8000:]

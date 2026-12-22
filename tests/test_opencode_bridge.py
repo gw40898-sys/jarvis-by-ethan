@@ -179,8 +179,12 @@ if "FAIL" in msg:
     sys.exit(1)
 model = args[args.index("--model") + 1] if "--model" in args else ""
 if "LIMIT" in msg and not model.startswith("ollama/"):
-    emit({"type": "error", "sessionID": sid,
-          "error": {"type": "provider.rate_limit", "message": "Free usage limit reached. Try again later."}})
+    # What OpenCode 2.6.6 really does: a retry event, then a long wait.
+    emit({"type": "retry", "sessionID": sid, "attempt": 1, "retryAfterMs": 390000,
+          "error": {"type": "provider.rate-limit",
+                    "message": "3 keys are paused by provider free limits, and the first comes back in about 6 minutes."}})
+    import time as _t
+    _t.sleep(60)
     sys.exit(1)
 emit({"type": "step_start", "sessionID": sid, "part": {"type": "step-start"}})
 if "TOOL" in msg:
@@ -294,6 +298,24 @@ async def test_run_executor_reports_opencode_error_as_failed_run(run_env, monkey
     row = await ex.wait_for(run_id, timeout=20)
     assert row["status"] == store.RunStatus.FAILED
     assert "Model unavailable" in row["error"]
+
+
+def test_retry_event_on_a_paused_free_limit_aborts_for_the_fallback():
+    line = json.dumps({
+        "type": "retry", "sessionID": "ses_x", "attempt": 1, "retryAfterMs": 390000,
+        "error": {"type": "provider.rate-limit",
+                  "message": "3 keys are paused by provider free limits, and the first comes back in about 6 minutes."}})
+    tr, _ = _translate([line])
+    assert tr.saw_error and tr.abort
+    assert "paused by provider free limits" in tr.error_text
+    assert bridge.is_quota_error(tr.error_text)
+    assert bridge.is_quota_error("rate-limited by provider.rate-limit")
+    # A short transient retry is left to OpenCode to handle itself.
+    short = json.dumps({"type": "retry", "sessionID": "ses_x", "attempt": 1,
+                        "retryAfterMs": 1000,
+                        "error": {"type": "server-error", "message": "try again"}})
+    tr2, _ = _translate([short])
+    assert not tr2.saw_error and not tr2.abort
 
 
 def test_quota_detection_and_fallback_model(monkeypatch):
