@@ -611,16 +611,190 @@
    ellipsing. At 380px "Sweep the theme files for r…" tells you nothing. */
 .sd .row-title { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 
-/* ── Agents ─────────────────────────────────────────────────────────────────
-   One card per named e-commerce agent. The grid is the whole view; cards are
-   built and refreshed in agents.ts with ui.ts primitives. */
-.agents-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--sp-5);
-  align-items: start;
+/* ── Agents: pixel-art spaceship ────────────────────────────────────────────
+   The bridge (JARVIS) sits in the middle column, spanning every row. Agent
+   rooms sit in the two wings, one corridor each connecting them to the
+   bridge. Scenes are drawn on <canvas> in agents.ts with fillRect only; CSS
+   scales them with crisp pixels. */
+.station-legend {
+  margin-bottom: var(--sp-4);
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
 }
-.agent-card-body {
+.station-wrap { display: flex; flex-direction: column; gap: var(--sp-4); }
+.station {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(300px, 1.3fr) 44px minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: stretch;
+  padding: var(--sp-4);
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(70, 180, 255, 0.09), transparent 62%),
+    #040915;
+  border: var(--stroke) solid var(--edge);
+  box-shadow: var(--glow-panel);
+}
+
+.room {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: var(--stroke) solid var(--edge-strong);
+  border-radius: 0;
+  background: #07101f;
+  color: var(--text);
+  font-family: inherit;
+  font-size: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: var(--glow-panel);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+button.room:hover {
+  border-color: var(--edge-hot);
+  background: #07101f;
+  box-shadow: var(--glow-md);
+}
+.room:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.room.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--glow-md);
+}
+.room.is-error { border-color: var(--signal-bad); }
+.room--core {
+  cursor: default;
+  border-color: var(--edge-hot);
+  background: #050a16;
+}
+.room-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+.room--core .room-canvas { width: 100%; }
+
+.room-tag {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 7px;
+  background: rgba(4, 9, 18, 0.8);
+  border: var(--stroke) solid var(--edge);
+  pointer-events: none;
+}
+.room-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+  text-shadow: var(--glow-text);
+}
+.room-role {
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  color: var(--text-dim);
+}
+.room--core .room-name {
+  font-size: var(--fs-body);
+  color: var(--accent-bright);
+}
+.room-status {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+.room-bubble {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  max-width: calc(100% - 84px);
+  padding: 4px 7px;
+  background: rgba(7, 16, 31, 0.92);
+  border: var(--stroke) solid var(--edge-strong);
+  border-radius: var(--radius);
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  color: var(--text);
+  pointer-events: none;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.room--core .room-bubble {
+  left: 50%;
+  top: auto;
+  bottom: 58px;
+  transform: translateX(-50%);
+  max-width: 80%;
+  border-color: var(--accent);
+  white-space: nowrap;
+}
+
+/* Corridor: a lit lane from the bridge to one room. It flows only while that
+   agent is working. */
+.corridor {
+  display: flex;
+  align-items: center;
+  min-height: 2px;
+}
+.corridor::before,
+.corridor::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--edge-strong);
+  transition: background-color var(--dur) var(--ease);
+}
+.corridor-line {
+  flex: 1 1 auto;
+  height: 8px;
+  background: repeating-linear-gradient(
+    90deg, var(--edge-strong) 0 6px, transparent 6px 12px);
+  opacity: 0.7;
+}
+.corridor.is-active .corridor-line {
+  background: repeating-linear-gradient(
+    90deg, var(--accent) 0 6px, transparent 6px 12px);
+  opacity: 1;
+  box-shadow: 0 0 10px -2px var(--accent);
+  animation: corridor-flow 0.55s linear infinite;
+}
+.corridor.is-active::before,
+.corridor.is-active::after {
+  background: var(--accent);
+  box-shadow: var(--glow-sm);
+}
+.corridor.is-error .corridor-line {
+  background: repeating-linear-gradient(
+    90deg, var(--signal-bad) 0 6px, transparent 6px 12px);
+  opacity: 1;
+}
+.corridor.is-error::before,
+.corridor.is-error::after { background: var(--signal-bad); }
+@keyframes corridor-flow {
+  from { background-position: 0 0; }
+  to { background-position: 24px 0; }
+}
+
+/* Agent detail below the ship. */
+.agent-detail { margin-top: var(--sp-5); }
+.agent-detail .panel-body {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -652,6 +826,7 @@
 }
 .agent-input::placeholder { color: var(--text-faint); }
 .agent-input:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.agent-input:disabled { opacity: 0.55; }
 .agent-asked {
   font-size: var(--fs-sm);
   color: var(--text-faint);
@@ -660,7 +835,7 @@
 .agent-reply {
   margin: 0;
   padding: var(--sp-3);
-  max-height: 280px;
+  max-height: 320px;
   overflow-y: auto;
   background: var(--surface-sunk);
   border: var(--stroke) solid var(--edge);
@@ -672,3 +847,10 @@
   overflow-wrap: anywhere;
 }
 .agent-send { flex: none; }
+
+/* Narrow windows: one column, bridge first, corridors hidden. */
+@media (max-width: 900px) {
+  .station { grid-template-columns: minmax(0, 1fr); padding: var(--sp-3); }
+  .station > * { grid-column: 1 / -1 !important; grid-row: auto !important; }
+  .corridor { display: none; }
+}

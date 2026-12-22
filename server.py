@@ -6542,7 +6542,18 @@ async def ws_runs(ws: WebSocket):
 
 @app.get("/api/agents")
 async def api_agents():
-    return agent_manager.snapshot()
+    snap = agent_manager.snapshot()
+    brain = brain_instance
+    if brain is None:
+        jarvis_state = "offline"
+    elif getattr(brain, "current_origin", None):
+        jarvis_state = "busy"
+    elif getattr(brain, "ready", False):
+        jarvis_state = "ready"
+    else:
+        jarvis_state = "starting"
+    snap["jarvis"] = {"status": jarvis_state}
+    return snap
 
 
 class AgentAskRequest(BaseModel):
