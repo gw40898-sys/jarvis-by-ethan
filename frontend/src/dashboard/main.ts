@@ -13,6 +13,7 @@ import { connectLive } from "./live";
 import { openDetail, appendEvent, notifyRunChanged } from "./detail";
 import { summaryFor, noteEvent } from "./nowline";
 import { initSessions } from "./sessions";
+import { initAgents, refreshAgents } from "./agents";
 import { initMemory, refreshMemory } from "./memory";
 import { initProjects, refreshProjects } from "./projects";
 import { initSpecs, refreshSpecs } from "./specs";
@@ -458,6 +459,7 @@ function setupTabs(): void {
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab"));
   const views: Record<string, HTMLElement | null> = {
     runs: document.getElementById("runs-view"),
+    agents: document.getElementById("agents-view"),
     sessions: document.getElementById("sessions-view"),
     memory: document.getElementById("memory-view"),
     projects: document.getElementById("projects-view"),
@@ -475,6 +477,9 @@ function setupTabs(): void {
       for (const [key, target] of Object.entries(views)) {
         if (target) target.hidden = key !== view;
       }
+      // Agents poll while visible; refresh at once when the tab opens so
+      // the first frame is never a stale snapshot.
+      if (view === "agents") void refreshAgents();
       // The memory folder is edited on disk with no live socket pushing
       // changes, so re-fetch each time the tab is opened.
       if (view === "memory") refreshMemory();
@@ -499,6 +504,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // Loads and live-updates in the background regardless of which tab is
   // showing, so switching to Sessions never shows a blank first paint.
   initSessions();
+  // Agents: load up front, then poll while the Agents tab is visible.
+  initAgents();
   // Same idea for Memory: load it up front so switching tabs is instant.
   // No live socket for this one — the folder is user-edited on disk, not
   // pushed to — so it's a one-shot fetch, not an ongoing connection.

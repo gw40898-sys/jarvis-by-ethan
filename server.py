@@ -65,6 +65,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import actions
+import agents
 import builds
 from work_mode import is_casual_question
 import preflight
@@ -1702,6 +1703,9 @@ async def _handle_utterance(text: str) -> None:
 
 # Shared state
 run_executor_instance = RunExecutor(run_store, max_concurrent=3)
+# Named e-commerce agents (see agents.py). One task = one job with its own
+# session, run through the same brain command JARVIS already uses.
+agent_manager = agents.AgentManager()
 # Wired at import, not in lifespan: the voice path's only way of hearing that
 # work it started has ended, and it must not depend on a startup step that a
 # test (or a partial boot) might skip. `subscribe` de-duplicates, and
@@ -2388,6 +2392,8 @@ TAINTING_TOOLS = {
     # gate it.
     "look_at_screen": "what is on your screen",
     "what_is_on_screen": "what is on your screen",
+    # An e-commerce agent's answer: model output that may have read the web.
+    "ask_agent": "an agent's answer",
 }
 
 # The other half of the partition, each with the reason it is exempt. Held
@@ -2397,6 +2403,9 @@ TAINTING_TOOLS = {
 # inheriting "clean" by being forgotten — which is exactly how nine readers
 # came to be missing from the original set.
 TAINT_EXEMPT_TOOLS = {
+    "list_agents": (
+        "it lists JARVIS's own named agents and their roles from his own "
+        "roster file; there is no foreign text in it"),
     "list_projects": (
         "it emits project names and directory paths off the session roster "
         "and no file content, no transcript text and no page — and it is how "
@@ -6338,15 +6347,58 @@ def tool_write_journal(args: dict) -> str:
     return "Journal written."
 
 
+# ---------------------------------------------------------------------------
+# E-commerce agents (agents.py)
+# ---------------------------------------------------------------------------
+# How long the brain waits inside ask_agent for an answer before telling the
+# user the agent is still working. Must stay well inside
+# jarvis_mcp.TIMEOUT_SEC (120s), or the MCP child gives up while the handler
+# carries on.
+AGENT_TOOL_WAIT_SEC = 100.0
+
+
+async def tool_list_agents(args: dict) -> str:
+    return agent_manager.describe()
+
+
+async def tool_ask_agent(args: dict) -> str:
+    """Give one task to a named e-commerce agent and return its answer."""
+    name = str(args.get("name") or "").strip()
+    message = str(args.get("message") or "").strip()
+    if not name or not message:
+        return "I need an agent's name and the task to give it, sir."
+    agent = agent_manager.resolve(name)
+    if agent is None:
+        return ("I don't have an agent by that name, sir. My agents are: "
+                + agent_manager.names_line() + ".")
+    job = agent_manager.start(agent["id"], message, source="voice")
+    deadline = time.monotonic() + AGENT_TOOL_WAIT_SEC
+    while job["status"] in ("queued", "running") and time.monotonic() < deadline:
+        await asyncio.sleep(0.25)
+        job = agent_manager.get_job(job["id"]) or job
+    label = agent["name"]
+    if job["status"] == "done":
+        return f"{label} says: {job['reply']}"
+    if job["status"] == "error":
+        return f"{label} could not answer: {job['error']}"
+    return (f"{label} is still working on it, sir. "
+            "Watch the Agents tab on the dashboard.")
+
+
 TOOL_HANDLERS.update({
     "remember": tool_remember,
     "recall": tool_recall,
     "project_note": tool_project_note,
     "write_journal": tool_write_journal,
+    "list_agents": tool_list_agents,
+    "ask_agent": tool_ask_agent,
 })
 # These three WRITE. A watcher-origin turn must never reach them, or text from
 # somebody else's transcript could plant a "fact" JARVIS then repeats as his own.
 ACTING_TOOLS.update({"remember", "project_note", "write_journal"})
+# An agent starts an unattended process, so it is only reached when the user
+# is the one talking and the turn has not read anything from outside.
+ACTING_TOOLS.add("ask_agent")
 
 
 @app.websocket("/ws/sessions")
@@ -6482,6 +6534,31 @@ async def ws_runs(ws: WebSocket):
         log.warning(f"/ws/runs error: {e}")
     finally:
         run_executor_instance.unsubscribe(on_message)
+
+
+# ---------------------------------------------------------------------------
+# E-commerce agents — dashboard API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/agents")
+async def api_agents():
+    return agent_manager.snapshot()
+
+
+class AgentAskRequest(BaseModel):
+    message: str
+
+
+@app.post("/api/agents/{agent_id}/ask")
+async def api_agent_ask(agent_id: str, request: AgentAskRequest):
+    agent = agent_manager.get_agent(agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    message = request.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Message is required")
+    job = agent_manager.start(agent["id"], message, source="dashboard")
+    return {"ok": True, "job": job}
 
 
 @app.get("/api/projects")

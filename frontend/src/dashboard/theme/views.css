@@ -610,3 +610,65 @@
    one-line brief — not a name in a scannable list, so it wraps instead of
    ellipsing. At 380px "Sweep the theme files for r…" tells you nothing. */
 .sd .row-title { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+/* ── Agents ─────────────────────────────────────────────────────────────────
+   One card per named e-commerce agent. The grid is the whole view; cards are
+   built and refreshed in agents.ts with ui.ts primitives. */
+.agents-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--sp-5);
+  align-items: start;
+}
+.agent-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.agent-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.agent-dot { display: inline-flex; align-items: center; }
+.agent-when {
+  margin-left: auto;
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.agent-form { display: flex; gap: var(--sp-2); }
+.agent-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--surface-sunk);
+  border: var(--stroke) solid var(--edge-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-base);
+}
+.agent-input::placeholder { color: var(--text-faint); }
+.agent-input:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.agent-asked {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+.agent-reply {
+  margin: 0;
+  padding: var(--sp-3);
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--surface-sunk);
+  border: var(--stroke) solid var(--edge);
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+  line-height: var(--lh-body);
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-send { flex: none; }

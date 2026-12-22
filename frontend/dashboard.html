@@ -24,6 +24,8 @@
       <nav id="view-tabs" class="tabs shell-tabs" role="tablist">
         <button id="tab-runs" class="tab active" data-view="runs"
                 role="tab" aria-selected="true">Runs</button>
+        <button id="tab-agents" class="tab" data-view="agents"
+                role="tab" aria-selected="false">Agents</button>
         <button id="tab-sessions" class="tab" data-view="sessions"
                 role="tab" aria-selected="false">
           Sessions
@@ -81,6 +83,11 @@
           </div>
         </section>
       </div>
+
+      <!-- ── AGENTS ───────────────────────────────────────────────────────── —
+           The named e-commerce agents. Built in agents.ts: one card each,
+           filled on a short poll while this tab is open. -->
+      <div id="agents-view" class="view" hidden></div>
 
       <!-- ── SESSIONS ────────────────────────────────────────────────────── -->
       <div id="sessions-view" class="view" hidden></div>
