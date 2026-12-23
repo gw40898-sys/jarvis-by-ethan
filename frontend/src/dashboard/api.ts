@@ -602,3 +602,170 @@ export interface UsageSessions {
 export async function getUsageSessions(): Promise<UsageSessions> {
   return get<UsageSessions>("/api/usage/sessions");
 }
+
+/**
+ * Dray chat links (`dray.py`). A link is a shared thread between JARVIS's
+ * dashboard and the user's other AI chats. Every message body is written by
+ * another AI and is rendered with textContent only.
+ */
+
+export interface DrayLink {
+  participant_id: string;
+  channel_id: string;
+  /** The code another chat joins with: `/link CODE`. Empty when unknown. */
+  code: string;
+  purpose: string;
+  mode: string;
+  label: string;
+  state: string;
+  joined_at: number | null;
+}
+
+export interface DrayConnectState {
+  status: "idle" | "pending" | "connected" | "error";
+  error: string;
+}
+
+export interface DrayStatus {
+  connected: boolean;
+  needs_reconnect: boolean;
+  links: DrayLink[];
+  connect: DrayConnectState;
+}
+
+export interface DrayMessage {
+  seq: number;
+  at: string;
+  kind: string;
+  sender: string;
+  agent: string;
+  mine: boolean;
+  to: string;
+  body: string;
+}
+
+export interface DrayParticipant {
+  name: string;
+  agent: string;
+  mine: boolean;
+  participant_id: string;
+}
+
+export interface DrayThread {
+  link: DrayLink;
+  messages: DrayMessage[];
+  participants: DrayParticipant[];
+  next_step: string;
+}
+
+async function call<T>(url: string, method: "POST", body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+  if (!res.ok) {
+    let message = `Dray request failed (${res.status}).`;
+    try {
+      const parsed = (await res.json()) as { error?: string };
+      if (parsed && typeof parsed.error === "string" && parsed.error) message = parsed.error;
+    } catch { /* keep the status message */ }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function getDrayStatus(): Promise<DrayStatus> {
+  return get<DrayStatus>("/api/dray/status");
+}
+
+export async function connectDray(): Promise<{ auth_url: string }> {
+  return call<{ auth_url: string }>("/api/dray/connect", "POST");
+}
+
+export async function disconnectDray(): Promise<void> {
+  await call<{ ok: boolean }>("/api/dray/disconnect", "POST");
+}
+
+export async function createDrayLink(
+  purpose: string, mode: string,
+): Promise<{ link: DrayLink; next_step: string }> {
+  return call<{ link: DrayLink; next_step: string }>(
+    "/api/dray/links", "POST", { purpose, mode });
+}
+
+export async function joinDrayLink(
+  code: string,
+): Promise<{ link: DrayLink; next_step: string }> {
+  return call<{ link: DrayLink; next_step: string }>(
+    "/api/dray/links/join", "POST", { code });
+}
+
+export async function getDrayThread(participantId: string): Promise<DrayThread> {
+  return get<DrayThread>(
+    `/api/dray/links/${encodeURIComponent(participantId)}/messages`);
+}
+
+export async function postDrayMessage(
+  participantId: string, text: string,
+): Promise<{ ok: boolean; next_step: string }> {
+  return call<{ ok: boolean; next_step: string }>(
+    `/api/dray/links/${encodeURIComponent(participantId)}/messages`, "POST", { text });
+}
+
+export async function leaveDrayLink(participantId: string): Promise<void> {
+  await call<{ ok: boolean }>(
+    `/api/dray/links/${encodeURIComponent(participantId)}/leave`, "POST");
+}
+
+/**
+ * StarNet (starnet.py) — the local pixel-art AI agent station on port 8787.
+ * JARVIS can clone the public repo, start its Node sidecar, and stop the
+ * process JARVIS started. The station itself is a separate app.
+ */
+
+export interface StarNetStatus {
+  url: string;
+  repo: string;
+  dir: string;
+  installed: boolean;
+  running: boolean;
+  /** True when the running station is the process JARVIS started. */
+  managed: boolean;
+  installing: boolean;
+  node: boolean;
+  error: string;
+}
+
+async function starnetPost<T>(url: string): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  if (!res.ok) {
+    let message = `StarNet request failed (${res.status}).`;
+    try {
+      const parsed = (await res.json()) as { error?: string };
+      if (parsed && typeof parsed.error === "string" && parsed.error) message = parsed.error;
+    } catch { /* keep the status message */ }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function getStarNetStatus(): Promise<StarNetStatus> {
+  return get<StarNetStatus>("/api/starnet/status");
+}
+
+export async function installStarNet(): Promise<StarNetStatus> {
+  return starnetPost<StarNetStatus>("/api/starnet/install");
+}
+
+export async function startStarNet(): Promise<StarNetStatus> {
+  return starnetPost<StarNetStatus>("/api/starnet/start");
+}
+
+export async function stopStarNet(): Promise<StarNetStatus> {
+  return starnetPost<StarNetStatus>("/api/starnet/stop");
+}

@@ -41,6 +41,10 @@
           Projects
           <span id="projects-tab-badge" class="tab-badge" hidden></span>
         </button>
+        <button id="tab-dray" class="tab" data-view="dray"
+                role="tab" aria-selected="false">Dray</button>
+        <button id="tab-starnet" class="tab" data-view="starnet"
+                role="tab" aria-selected="false">StarNet</button>
         <button id="tab-usage" class="tab" data-view="usage"
                 role="tab" aria-selected="false">Usage</button>
       </nav>
@@ -218,6 +222,17 @@
           </div>
         </div>
       </div>
+
+      <!-- ── DRAY ────────────────────────────────────────────────────────── —
+           Chat links: JARVIS and the user's other AI chats share a thread
+           through Dray. Built in dray.ts; every message is another AI's
+           words and reaches the page through textContent only. -->
+      <div id="dray-view" class="view" hidden></div>
+
+      <!-- ── STARNET ─────────────────────────────────────────────────────── —
+           The local StarNet agent station (androoAGI/starnet) on port 8787.
+           Built in starnet.ts: install, start, stop and open in a new tab. -->
+      <div id="starnet-view" class="view" hidden></div>
 
       <!-- ── USAGE ───────────────────────────────────────────────────────── —
            What the subscription has left, and who spent it. Every panel is

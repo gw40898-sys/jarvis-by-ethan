@@ -64,6 +64,22 @@ def persona_seed_path() -> Path:
     return brain_home() / _SEED_NAME
 
 
+def starnet_dir() -> Path:
+    """Where JARVIS keeps its copy of the StarNet station source."""
+    raw = os.getenv("JARVIS_STARNET_DIR")
+    return Path(raw).expanduser() if raw else data_dir() / "starnet"
+
+
+def starnet_log_path() -> Path:
+    """The running StarNet sidecar's output."""
+    return data_dir() / "starnet.log"
+
+
+def starnet_install_log_path() -> Path:
+    """The output of the StarNet clone."""
+    return data_dir() / "starnet-install.log"
+
+
 def connections_template_path() -> Path:
     """The empty, self-explaining connections.json this release ships."""
     return _TEMPLATE_DIR / _CONNECTIONS_NAME
@@ -346,6 +362,11 @@ def usage_path() -> Path:
 def tool_token_path() -> Path:
     """The bearer token the MCP child uses to reach /internal/tool."""
     return brain_home() / "tool-token"
+
+
+def dray_state_path() -> Path:
+    """Dray sign-in tokens and joined links (see dray.py)."""
+    return data_dir() / "dray.json"
 
 
 def ensure_tool_token() -> str:

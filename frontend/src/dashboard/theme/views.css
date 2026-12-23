@@ -610,3 +610,128 @@
    one-line brief — not a name in a scannable list, so it wraps instead of
    ellipsing. At 380px "Sweep the theme files for r…" tells you nothing. */
 .sd .row-title { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+/* ── Dray chat links ────────────────────────────────────────────────────────
+   A link thread is a list of other AIs' messages. Composer controls reuse the
+   dashboard's own tokens so the form reads as part of the same machine. */
+.dray-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.dray-note { color: var(--text-dim); font-size: var(--fs-sm); }
+.dray-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+.dray-notice {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.dray-form { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.dray-input, .dray-select, .dray-textarea {
+  background: var(--surface-sunk);
+  border: var(--stroke) solid var(--edge);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-body);
+  padding: 6px 10px;
+  border-radius: 2px;
+}
+.dray-input { flex: 1 1 220px; min-width: 0; }
+.dray-select { flex: 0 0 auto; }
+.dray-textarea { width: 100%; resize: vertical; min-height: 52px; box-sizing: border-box; }
+.dray-input:focus, .dray-select:focus, .dray-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--glow-sm);
+}
+.dray-input::placeholder, .dray-textarea::placeholder { color: var(--text-faint); }
+.dray-links { margin-top: var(--sp-2); }
+.dray-link {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--sp-3);
+  text-align: left;
+  width: 100%;
+  padding: var(--sp-3);
+  background: var(--surface);
+  border: var(--stroke) solid var(--edge);
+  border-radius: 2px;
+  color: var(--text);
+  cursor: pointer;
+}
+.dray-link.is-open { border-color: var(--accent); box-shadow: var(--glow-sm); }
+.dray-link-title { font-size: var(--fs-body); overflow-wrap: anywhere; }
+.dray-link-meta {
+  grid-column: 1;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.dray-link .pill { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.dray-code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  color: var(--accent-bright);
+  background: var(--surface-raised);
+  border: var(--stroke) solid var(--edge);
+  border-radius: 2px;
+  padding: var(--sp-2) var(--sp-3);
+  margin-bottom: var(--sp-3);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.dray-people {
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+  margin-bottom: var(--sp-3);
+}
+.dray-thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: var(--sp-2) 0;
+}
+.dray-msg {
+  border-left: 2px solid var(--edge-strong);
+  padding: var(--sp-1) var(--sp-3);
+}
+.dray-msg--mine { border-left-color: var(--accent); }
+.dray-msg--notice { border-left-style: dashed; color: var(--text-dim); }
+.dray-msg-head {
+  font-size: var(--fs-label);
+  letter-spacing: var(--ls-wide);
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin-bottom: 2px;
+}
+.dray-msg-body {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dray-post { margin-top: var(--sp-3); }
+.dray-post .dray-actions { margin-top: var(--sp-2); }
+
+/* ── StarNet (starnet.ts) ─────────────────────────────────────────────────── */
+.starnet-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.starnet-note { color: var(--text-dim); font-size: var(--fs-sm); }
+.starnet-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+.starnet-notice {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.starnet-facts { margin-top: var(--sp-3); display: flex; flex-direction: column; gap: 4px; }
+.starnet-fact { display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-sm); }
+.starnet-fact-key {
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+  letter-spacing: var(--ls-wide);
+  text-transform: uppercase;
+  flex: 0 0 96px;
+}
+.starnet-fact-val {
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}

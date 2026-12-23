@@ -17,6 +17,8 @@ import { initMemory, refreshMemory } from "./memory";
 import { initProjects, refreshProjects } from "./projects";
 import { initSpecs, refreshSpecs } from "./specs";
 import { initUsage, refreshUsageView } from "./usage";
+import { initDray, refreshDray } from "./dray";
+import { initStarNet, refreshStarNet } from "./starnet";
 import {
   el, row, readout, bar, pill, setTone, statusDot, statusPill, stateStyle,
   emptyState, flash,
@@ -462,6 +464,8 @@ function setupTabs(): void {
     memory: document.getElementById("memory-view"),
     projects: document.getElementById("projects-view"),
     specs: document.getElementById("specs-view"),
+    dray: document.getElementById("dray-view"),
+    starnet: document.getElementById("starnet-view"),
     usage: document.getElementById("usage-view"),
   };
   for (const tab of tabs) {
@@ -489,6 +493,11 @@ function setupTabs(): void {
       // sitting open and the wrong one for a tab just opened — the numbers
       // would be up to a minute stale at the moment they are looked at.
       if (view === "usage") void refreshUsageView();
+      // Dray links change only when another chat posts, and Dray has no
+      // socket to tell us: re-read on open, then poll while the tab is shown.
+      if (view === "dray") void refreshDray();
+      // StarNet is a separate process: re-read on open, then poll while shown.
+      if (view === "starnet") void refreshStarNet();
     });
   }
 }
@@ -513,6 +522,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // brain takes a turn, and the transcripts are written by other processes
   // entirely. It loads up front and polls.
   initUsage();
+  // Dray has no live socket either: its view loads when the tab is opened
+  // and polls while it is visible.
+  initDray();
+  // StarNet has no socket either: its view loads when the tab is opened
+  // and polls while it is visible.
+  initStarNet();
 
   connectLive({
     onReconcile: () => void reconcile(),

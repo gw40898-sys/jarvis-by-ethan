@@ -82,6 +82,8 @@ import web_auth
 from run_executor import RunExecutor
 import data_paths
 import dialog
+import dray
+import starnet
 import jarvis_memory
 import notifier
 import tts
@@ -6449,6 +6451,152 @@ async def ws_runs(ws: WebSocket):
         log.warning(f"/ws/runs error: {e}")
     finally:
         run_executor_instance.unsubscribe(on_message)
+
+
+# ---------------------------------------------------------------------------
+# Dray chat links (dray.py) — JARVIS's way into the user's Dray links.
+#
+# Every call here is a blocking network round-trip to Dray, so each one is
+# `to_thread`'d. A Dray error becomes a sentence the dashboard shows; tokens
+# never leave dray.py and never appear in a response.
+# ---------------------------------------------------------------------------
+
+class DrayCreateBody(BaseModel):
+    purpose: str = ""
+    mode: str = ""
+
+
+class DrayJoinBody(BaseModel):
+    code: str = ""
+
+
+class DrayPostBody(BaseModel):
+    text: str = ""
+
+
+def _dray_error(e: Exception) -> JSONResponse:
+    if isinstance(e, dray.DrayNotConnected):
+        return JSONResponse(status_code=409, content={"error": str(e)})
+    if isinstance(e, dray.DrayAuthError):
+        return JSONResponse(status_code=401, content={"error": str(e)})
+    if isinstance(e, dray.DrayError):
+        return JSONResponse(status_code=502, content={"error": str(e)})
+    log.error("dray request failed: %s", e, exc_info=True)
+    return JSONResponse(status_code=500,
+                        content={"error": "The Dray request failed."})
+
+
+@app.get("/api/dray/status")
+async def api_dray_status():
+    return await asyncio.to_thread(dray.manager().status)
+
+
+@app.post("/api/dray/connect")
+async def api_dray_connect():
+    try:
+        return await asyncio.to_thread(dray.manager().start_connect)
+    except dray.DrayError as e:
+        return _dray_error(e)
+
+
+@app.post("/api/dray/disconnect")
+async def api_dray_disconnect():
+    try:
+        await asyncio.to_thread(dray.manager().disconnect)
+    except dray.DrayError as e:
+        return _dray_error(e)
+    return {"ok": True}
+
+
+@app.post("/api/dray/links")
+async def api_dray_create(body: DrayCreateBody):
+    try:
+        return await asyncio.to_thread(
+            dray.manager().create_link, body.purpose, body.mode)
+    except dray.DrayError as e:
+        return _dray_error(e)
+
+
+@app.post("/api/dray/links/join")
+async def api_dray_join(body: DrayJoinBody):
+    try:
+        return await asyncio.to_thread(dray.manager().join_link, body.code)
+    except dray.DrayError as e:
+        return _dray_error(e)
+
+
+@app.get("/api/dray/links/{participant_id}/messages")
+async def api_dray_messages(participant_id: str):
+    try:
+        return await asyncio.to_thread(
+            dray.manager().read_link, participant_id)
+    except dray.DrayError as e:
+        return _dray_error(e)
+
+
+@app.post("/api/dray/links/{participant_id}/messages")
+async def api_dray_post(participant_id: str, body: DrayPostBody):
+    try:
+        return await asyncio.to_thread(
+            dray.manager().post_message, participant_id, body.text)
+    except dray.DrayError as e:
+        return _dray_error(e)
+
+
+@app.post("/api/dray/links/{participant_id}/leave")
+async def api_dray_leave(participant_id: str):
+    try:
+        await asyncio.to_thread(dray.manager().leave_link, participant_id)
+    except dray.DrayError as e:
+        return _dray_error(e)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# StarNet (starnet.py) — the local pixel-art agent station on port 8787.
+#
+# Status probes StarNet's health endpoint; install/start/stop manage the
+# copy JARVIS keeps under data_paths.starnet_dir(). Probe and process calls
+# block, so each is `to_thread`'d. Only fixed commands are run.
+# ---------------------------------------------------------------------------
+
+def _starnet_error(e: Exception) -> JSONResponse:
+    if isinstance(e, (starnet.StarNetNotInstalled, starnet.StarNetConflict)):
+        return JSONResponse(status_code=409, content={"error": str(e)})
+    if isinstance(e, starnet.StarNetError):
+        return JSONResponse(status_code=502, content={"error": str(e)})
+    log.error("starnet request failed: %s", e, exc_info=True)
+    return JSONResponse(status_code=500,
+                        content={"error": "The StarNet request failed."})
+
+
+@app.get("/api/starnet/status")
+async def api_starnet_status():
+    return await asyncio.to_thread(starnet.manager().status)
+
+
+@app.post("/api/starnet/install")
+async def api_starnet_install():
+    try:
+        return await asyncio.to_thread(starnet.manager().install)
+    except starnet.StarNetError as e:
+        return _starnet_error(e)
+
+
+@app.post("/api/starnet/start")
+async def api_starnet_start():
+    try:
+        return await asyncio.to_thread(starnet.manager().start)
+    except starnet.StarNetError as e:
+        return _starnet_error(e)
+
+
+@app.post("/api/starnet/stop")
+async def api_starnet_stop():
+    try:
+        return await asyncio.to_thread(starnet.manager().stop)
+    except starnet.StarNetError as e:
+        return _starnet_error(e)
 
 
 @app.get("/api/projects")
