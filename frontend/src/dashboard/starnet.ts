@@ -97,7 +97,7 @@ function paint(): void {
     setDot("warn", "dot--live");
     refs.statePill.replaceChildren(pill("downloading", "warn"));
     refs.note.textContent =
-      "JARVIS is cloning the StarNet repo from GitHub. This can take a few minutes and about 4 GB of disk.";
+      "JARVIS is cloning the StarNet repo from GitHub and installing its Node packages. This can take a few minutes and about 5 GB of disk.";
   } else if (s.running) {
     setDot("ok", "dot--done");
     refs.statePill.replaceChildren(pill("running", "ok"));
@@ -212,7 +212,7 @@ async function runAction(fn: () => Promise<StarNetStatus>): Promise<void> {
 async function onInstall(): Promise<void> {
   const dir = status?.dir ?? "";
   const ok = window.confirm(
-    "Download StarNet from GitHub into " + dir + "?\n\nThis clones about 4 GB and can take a few minutes.");
+    "Download StarNet from GitHub into " + dir + "?\n\nThis clones about 4 GB, installs its Node packages, and can take a few minutes.");
   if (!ok) return;
   await runAction(installStarNet);
 }

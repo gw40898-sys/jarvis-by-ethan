@@ -45,10 +45,21 @@ def env(tmp_path, monkeypatch):
     return tmp_path, mgr, probe
 
 
-def fake_install(tmp_path):
+def fake_source(tmp_path):
     sidecar = data_paths.starnet_dir() / "sidecar"
     sidecar.mkdir(parents=True, exist_ok=True)
     (sidecar / "index.js").write_text("// fake station\n", encoding="utf-8")
+
+
+def fake_deps(tmp_path):
+    undici = data_paths.starnet_dir() / "node_modules" / "undici"
+    undici.mkdir(parents=True, exist_ok=True)
+    (undici / "package.json").write_text('{"name": "undici"}\n', encoding="utf-8")
+
+
+def fake_install(tmp_path):
+    fake_source(tmp_path)
+    fake_deps(tmp_path)
 
 
 def wait_until(predicate, timeout=2.0):
@@ -244,6 +255,81 @@ def test_install_clones_in_the_background_and_lands_installed(env, monkeypatch):
     s = mgr.status()
     assert s["installed"] is True
     assert s["error"] == ""
+
+
+def test_status_needs_node_packages_too(env):
+    tmp_path, mgr, _probe = env
+    fake_source(tmp_path)
+    assert mgr.status()["installed"] is False
+    fake_deps(tmp_path)
+    assert mgr.status()["installed"] is True
+
+
+def test_install_repairs_missing_packages_without_cloning(env, monkeypatch):
+    tmp_path, mgr, _probe = env
+    fake_source(tmp_path)
+    cloned = []
+    monkeypatch.setattr(mgr, "_clone", lambda: cloned.append(1))
+    monkeypatch.setattr(mgr, "_install_deps", lambda: fake_deps(tmp_path))
+    s = mgr.install()
+    assert wait_until(lambda: not mgr.status()["installing"])
+    assert cloned == []
+    assert s["installed"] is True or mgr.status()["installed"] is True
+    assert mgr.status()["error"] == ""
+
+
+def test_install_runs_one_fixed_npm_ci_command(env, monkeypatch):
+    tmp_path, mgr, _probe = env
+    fake_source(tmp_path)
+    seen = []
+
+    class Done:
+        returncode = 0
+
+    def fake_run(args, **kwargs):
+        seen.append((args, kwargs))
+        fake_deps(tmp_path)
+        return Done()
+
+    monkeypatch.setattr(starnet.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(starnet.subprocess, "run", fake_run)
+    mgr._install_deps()
+    args, kwargs = seen[0]
+    assert args == ["/usr/bin/npm", "ci", "--no-audit", "--no-fund"]
+    assert kwargs["cwd"] == str(tmp_path / "starnet")
+    assert kwargs["stdin"] is starnet.subprocess.DEVNULL
+    assert data_paths.starnet_install_log_path().exists()
+
+
+def test_install_deps_reports_npm_failure(env, monkeypatch):
+    tmp_path, mgr, _probe = env
+    fake_source(tmp_path)
+    log_path = data_paths.starnet_install_log_path()
+
+    class Failed:
+        returncode = 1
+
+    def fake_run(args, **kwargs):
+        kwargs["stdout"].write(b"npm ERR! network\n")
+        kwargs["stdout"].flush()
+        return Failed()
+
+    monkeypatch.setattr(starnet.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(starnet.subprocess, "run", fake_run)
+    with pytest.raises(starnet.StarNetError) as err:
+        mgr._install_deps()
+    assert "could not be installed" in str(err.value)
+    assert "npm ERR! network" in str(err.value)
+    assert log_path.exists()
+
+
+def test_install_deps_needs_npm(env, monkeypatch):
+    tmp_path, mgr, _probe = env
+    fake_source(tmp_path)
+    monkeypatch.setattr(starnet.shutil, "which", lambda name: None)
+    with pytest.raises(starnet.StarNetError) as err:
+        mgr._install_deps()
+    assert "npm" in str(err.value)
 
 
 def test_install_failure_is_reported_not_raised(env, monkeypatch):

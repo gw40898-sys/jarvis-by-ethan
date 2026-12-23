@@ -89,8 +89,15 @@ class StarNetManager:
         except Exception:
             return False
 
-    def _installed(self) -> bool:
+    def _has_source(self) -> bool:
         return (data_paths.starnet_dir() / "sidecar" / "index.js").is_file()
+
+    def _has_deps(self) -> bool:
+        return (data_paths.starnet_dir() / "node_modules" / "undici" / "package.json").is_file()
+
+    def _installed(self) -> bool:
+        """Source and its Node packages are both there."""
+        return self._has_source() and self._has_deps()
 
     def _managed_alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
@@ -139,9 +146,35 @@ class StarNetManager:
                 "StarNet could not be downloaded."
                 + (f" git said: {detail}" if detail else ""))
 
+    def _install_deps(self) -> None:
+        """Install StarNet's Node packages with one fixed npm command."""
+        if self._has_deps():
+            return
+        npm = shutil.which("npm")
+        if npm is None:
+            raise StarNetError(
+                "npm is needed to install StarNet's Node packages. "
+                "Install Node.js from nodejs.org, then try again.")
+        directory = data_paths.starnet_dir()
+        log_path = data_paths.starnet_install_log_path()
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "ab") as out:
+            proc = subprocess.run(
+                [npm, "ci", "--no-audit", "--no-fund"],
+                cwd=str(directory), stdin=subprocess.DEVNULL, stdout=out,
+                stderr=subprocess.STDOUT, timeout=1800, check=False,
+            )
+        if proc.returncode != 0 or not self._has_deps():
+            detail = _last_line(log_path)
+            raise StarNetError(
+                "StarNet's Node packages could not be installed."
+                + (f" npm said: {detail}" if detail else ""))
+
     def _run_install(self) -> None:
         try:
-            self._clone()
+            if not self._has_source():
+                self._clone()
+            self._install_deps()
             self._install_error = ""
         except Exception as e:
             self._install_error = str(e) if isinstance(e, StarNetError) else (
@@ -152,7 +185,7 @@ class StarNetManager:
         with self._lock:
             if self._installed() or self._installing():
                 return self.status()
-            if shutil.which("git") is None:
+            if not self._has_source() and shutil.which("git") is None:
                 raise StarNetError(
                     "git is not installed. Install git, or download StarNet "
                     "from github.com/androoAGI/starnet/releases.")
