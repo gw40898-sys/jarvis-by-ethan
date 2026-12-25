@@ -269,6 +269,7 @@ SAMPLES = {
     "_HEADING": "# Title",
     "_TASK_HEADING": "## Task 1: wire the executor",
     "_CHECKBOX": "- [x] done",
+    "_EMAIL_RE": "hi@freshcuts.example",
 }
 
 ALPHABET = ("abcdefghijklmnopqrstuvwxyz0123456789"

@@ -108,6 +108,10 @@ arbitrary LLM and file content, so everything goes through
 - `session_steer.py` — Sends a message into a running session's inbox socket
 - `dialog.py` — Answers a permission prompt in a Terminal window by sending
   it a keystroke (needs Accessibility)
+- `outreach.py` — Local shop outreach: finds barbershops with no website on
+  OpenStreetMap (`find_leads`), builds a one-page demo site for each in its
+  own theme (`build_demo_site`), and drafts, approves and sends honest
+  outreach email through the owner's SMTP (`JARVIS_SMTP_*`)
 - `notifier.py` — macOS notification fallback when no browser tab is
   connected to speak through
 - `jarvis_memory.py` — Long-term memory: a folder of plain Markdown files the

@@ -67,6 +67,7 @@ from pydantic import BaseModel
 import actions
 import agents
 import builds
+import outreach
 from work_mode import is_casual_question
 import preflight
 import project_maker
@@ -2407,6 +2408,11 @@ TAINTING_TOOLS = {
     "what_is_on_screen": "what is on your screen",
     # An e-commerce agent's answer: model output that may have read the web.
     "ask_agent": "an agent's answer",
+    # Local business listings: names, addresses and hours written by
+    # OpenStreetMap contributors, not by JARVIS.
+    "find_leads": "local business listings from OpenStreetMap",
+    "list_leads": "saved business listings from OpenStreetMap",
+    "build_demo_site": "a saved business listing from OpenStreetMap",
 }
 
 # The other half of the partition, each with the reason it is exempt. Held
@@ -2450,6 +2456,14 @@ TAINT_EXEMPT_TOOLS = {
     "remember": "it writes a memory, it does not read",
     "project_note": "it writes a note, it does not read",
     "write_journal": "it writes the journal, it does not read",
+    "draft_outreach": (
+        "it fills JARVIS's own email template from a saved lead record and "
+        "returns only that draft; it reads nothing new"),
+    "approve_outreach": "it records an approval, it does not read",
+    "send_outreach": (
+        "it sends the already-approved draft, it does not read; approval "
+        "itself is an acting tool, so a tainted turn never reaches it"),
+    "mark_lead": "it records a status on a lead, it does not read",
 }
 
 # Acting tools that only ever bring back MORE content to read. They are gated
@@ -6412,6 +6426,55 @@ ACTING_TOOLS.update({"remember", "project_note", "write_journal"})
 # An agent starts an unattended process, so it is only reached when the user
 # is the one talking and the turn has not read anything from outside.
 ACTING_TOOLS.add("ask_agent")
+
+
+# ---------------------------------------------------------------------------
+# Local barbershop outreach (outreach.py)
+# ---------------------------------------------------------------------------
+# The handlers stay this thin on purpose: the work lives in outreach.py, and
+# no argument the brain wrote is echoed back in a string here.
+
+async def tool_find_leads(args: dict) -> str:
+    return await asyncio.to_thread(outreach.find_leads, args)
+
+
+async def tool_list_leads(args: dict) -> str:
+    return await asyncio.to_thread(outreach.list_leads, args)
+
+
+async def tool_build_demo_site(args: dict) -> str:
+    return await asyncio.to_thread(outreach.build_demo_site, args)
+
+
+async def tool_draft_outreach(args: dict) -> str:
+    return await asyncio.to_thread(outreach.draft_outreach, args)
+
+
+async def tool_approve_outreach(args: dict) -> str:
+    return await asyncio.to_thread(outreach.approve_outreach, args)
+
+
+async def tool_send_outreach(args: dict) -> str:
+    return await asyncio.to_thread(outreach.send_outreach, args)
+
+
+async def tool_mark_lead(args: dict) -> str:
+    return await asyncio.to_thread(outreach.mark_lead, args)
+
+
+TOOL_HANDLERS.update({
+    "find_leads": tool_find_leads,
+    "list_leads": tool_list_leads,
+    "build_demo_site": tool_build_demo_site,
+    "draft_outreach": tool_draft_outreach,
+    "approve_outreach": tool_approve_outreach,
+    "send_outreach": tool_send_outreach,
+    "mark_lead": tool_mark_lead,
+})
+# Scanning the map, building a file and touching an email only happen on the
+# user's own spoken turn — never off the back of a watcher or a page.
+ACTING_TOOLS.update({"find_leads", "build_demo_site", "draft_outreach",
+                     "approve_outreach", "send_outreach", "mark_lead"})
 
 
 @app.websocket("/ws/sessions")

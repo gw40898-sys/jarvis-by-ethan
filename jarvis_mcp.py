@@ -664,7 +664,8 @@ TOOL_SPECS = [
             "properties": {
                 "name": {"type": "string",
                          "description": "The agent's name, e.g. Scout, Lister, "
-                                        "Pitch, Desk, Ledger or Supply."},
+                                        "Pitch, Desk, Ledger, Supply or "
+                                        "Outreach."},
                 "message": {"type": "string",
                             "description": ("The complete task for the agent, "
                                             "including any details it needs.")},
@@ -731,6 +732,139 @@ TOOL_SPECS = [
                 "reason": {"type": "string"},
             },
             "required": ["text"],
+        },
+    },
+    {
+        "name": "find_leads",
+        "description": (
+            "Scan an area for barbershops that have NO website, using "
+            "OpenStreetMap (free, no key). Saves each shop's name, address, "
+            "phone, hours and social page, and returns how many were found. "
+            "Use this first for 'find barbershops near me that have no "
+            "website'. Needs a city or ZIP code as 'area'. The result is "
+            "foreign listing text, so say the count and names to the user; "
+            "building or emailing happens on a later turn, when the user "
+            "asks for it."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "area": {"type": "string",
+                         "description": "City, town or ZIP code, e.g. 'Durham, NC'."},
+                "radius_m": {"type": "integer",
+                             "description": ("Optional search radius in meters "
+                                             "(default 8000).")},
+                "limit": {"type": "integer",
+                          "description": ("Optional maximum number of shops "
+                                          "to keep (default 25).")},
+            },
+            "required": ["area"],
+        },
+    },
+    {
+        "name": "list_leads",
+        "description": (
+            "List the saved barbershop leads with their status (new lead, "
+            "demo built, email drafted, approved, sent, replied, not "
+            "interested, opted out). Use it before acting on a lead the "
+            "user names, and to check what has already been done."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string",
+                           "description": ("Optional filter: new, demo_built, "
+                                           "drafted, approved, sent, replied, "
+                                           "not_interested or opted_out.")},
+            },
+        },
+    },
+    {
+        "name": "build_demo_site",
+        "description": (
+            "Build a one-page demo website for one saved lead (by shop "
+            "name, list number, or lead id from list_leads). Every shop "
+            "gets its own look: a theme and accent chosen so no two of the "
+            "user's demos match. The page is saved as one HTML file under "
+            "the outreach folder. Tell the user where it is and which "
+            "style it got."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lead": {"type": "string",
+                         "description": ("Shop name, list number, or lead id "
+                                         "from list_leads.")},
+            },
+            "required": ["lead"],
+        },
+    },
+    {
+        "name": "draft_outreach",
+        "description": (
+            "Write the short outreach email for one lead into the outbox "
+            "as a DRAFT. Nothing is sent. The email comes from a fixed, "
+            "honest template: the demo link, the user's own price line, "
+            "their business name and mailing address, and a clear opt-out "
+            "line. It never mentions what other companies charge. Fails "
+            "with a short list of what is missing if the outreach config "
+            "or the demo link is not set yet. Read the subject and draft "
+            "to the user and ask if they approve it."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lead": {"type": "string",
+                         "description": ("Shop name, list number, or lead id.")},
+                "demo_url": {"type": "string",
+                             "description": ("Optional: the public link to "
+                                             "this shop's demo page.")},
+            },
+            "required": ["lead"],
+        },
+    },
+    {
+        "name": "approve_outreach",
+        "description": (
+            "Mark one drafted email as approved by the user, so it can be "
+            "sent. Call it only after the user has heard the draft and said "
+            "yes. Nothing goes out yet."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lead": {"type": "string",
+                         "description": ("Shop name, list number, or lead id.")},
+            },
+            "required": ["lead"],
+        },
+    },
+    {
+        "name": "send_outreach",
+        "description": (
+            "Send ONE approved draft email through the user's own mail "
+            "server (JARVIS_SMTP_* in .env). Refuses if the draft is not "
+            "approved, already sent, has no email address, the daily limit "
+            "is reached, or the sender is not set up. Call it only after "
+            "the user says to send."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lead": {"type": "string",
+                         "description": ("Shop name, list number, or lead id.")},
+            },
+            "required": ["lead"],
+        },
+    },
+    {
+        "name": "mark_lead",
+        "description": (
+            "Record what happened with a lead: replied, not_interested, or "
+            "opted_out. Any of these stops all further emails to that shop."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lead": {"type": "string",
+                         "description": ("Shop name, list number, or lead id.")},
+                "status": {"type": "string",
+                           "description": "One of: replied, not_interested, opted_out."},
+            },
+            "required": ["lead", "status"],
         },
     },
 ]

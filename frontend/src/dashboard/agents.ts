@@ -1,8 +1,8 @@
 /**
  * The Agents view: JARVIS's e-commerce crew on a pixel-art spaceship.
  *
- * JARVIS commands from the big central bridge. Six agent rooms connect to it
- * by corridors — three on each side. Every room is drawn on a canvas with
+ * JARVIS commands from the big central bridge. Each agent room connects to it
+ * by corridors, alternating left and right. Every room is drawn on a canvas with
  * fillRect only (pixel art, no image files, no libraries), and its state
  * comes from /api/agents: idle, working, or error.
  *
@@ -59,8 +59,8 @@ function toneOf(value: string): Tone {
 }
 
 // One sprite colour set per agent, in roster order.
-const SHIRTS = ["#46b4ff", "#57d6a4", "#ffb84d", "#ff8f6b", "#b38cff", "#ffd166"];
-const HAIRS = ["#2a1e17", "#4a2c1c", "#1e1e2a", "#3a2418", "#241a30", "#3b2c1a"];
+const SHIRTS = ["#46b4ff", "#57d6a4", "#ffb84d", "#ff8f6b", "#b38cff", "#ffd166", "#7ce0e8"];
+const HAIRS = ["#2a1e17", "#4a2c1c", "#1e1e2a", "#3a2418", "#241a30", "#3b2c1a", "#2f2a22"];
 const SKIN = "#e8b98a";
 
 const SPRITE = [

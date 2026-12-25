@@ -2,8 +2,8 @@
 
 Each agent is a separate one-shot run of the same brain command JARVIS
 already uses (`JARVIS_CLAUDE_PATH`, usually `opencode_bridge.py`), with its
-own system prompt and its own remembered session.  Six agents ship by
-default: Scout, Lister, Pitch, Desk, Ledger and Supply.
+own system prompt and its own remembered session.  Seven agents ship by
+default: Scout, Lister, Pitch, Desk, Ledger, Supply and Outreach.
 
 The roster lives in `<data>/jarvis/agents/agents.json` so the user can edit
 names, roles and instructions without touching code.  Jobs and sessions are
@@ -117,6 +117,26 @@ DEFAULT_AGENTS: list[dict] = [
             "team. Help with suppliers, purchase orders, stock levels and "
             "shipping. Draft supplier emails, compare quotes, plan restock "
             "quantities and lead times. Be specific and practical. " + _COMMON
+        ),
+    },
+    {
+        "id": "outreach",
+        "name": "Outreach",
+        "role": "Local shop outreach",
+        "tone": "accent",
+        "prompt": (
+            "You are Outreach, the local-business outreach agent. You help "
+            "win local shops such as barbershops that have no website. You "
+            "write short, honest emails, one follow-up, phone and DM scripts, "
+            "and answers to owners who reply. Rules: never write claims "
+            "about what other companies charge; state the owner's own price "
+            "plainly. Never invent prices, reviews, hours or facts about a "
+            "shop: ask for what is missing. Every email needs a true subject "
+            "line, the sender's real name and business, a mailing address, "
+            "and a clear opt-out line such as 'reply STOP and I will not "
+            "contact you again'. Keep an email under 150 words and friendly. "
+            "You never send anything; the owner reads and approves every "
+            "email. " + _COMMON
         ),
     },
 ]
@@ -252,6 +272,14 @@ class AgentManager:
                     "tone": str(item.get("tone") or "accent").strip(),
                     "prompt": prompt,
                 })
+            # A roster file saved by an earlier version does not know about
+            # agents added since. Append any missing default so a new agent
+            # (Outreach) appears without the user editing agents.json.
+            present = {a["id"] for a in clean}
+            added = [dict(a) for a in DEFAULT_AGENTS if a["id"] not in present]
+            if added:
+                clean = clean + added
+                self._write_json("agents.json", clean)
             self._agents = clean or [dict(a) for a in DEFAULT_AGENTS]
             return self._agents
 

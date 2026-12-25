@@ -49,11 +49,23 @@ def _wait(mgr, job_id, timeout=10.0):
     raise AssertionError("job did not finish")
 
 
-def test_six_ecommerce_agents_ship_by_default(tmp_path):
+def test_seven_ecommerce_agents_ship_by_default(tmp_path):
     mgr = mod.AgentManager(data_dir=tmp_path / "data")
     names = [a["name"] for a in mgr.list_agents()]
-    assert names == ["Scout", "Lister", "Pitch", "Desk", "Ledger", "Supply"]
+    assert names == ["Scout", "Lister", "Pitch", "Desk", "Ledger", "Supply",
+                     "Outreach"]
     assert (tmp_path / "data" / "agents" / "agents.json").exists()
+
+
+def test_an_older_roster_gains_the_new_outreach_agent(tmp_path):
+    home = tmp_path / "data" / "agents"
+    home.mkdir(parents=True)
+    old = [dict(a) for a in mod.DEFAULT_AGENTS if a["id"] != "outreach"]
+    (home / "agents.json").write_text(json.dumps(old))
+    mgr = mod.AgentManager(data_dir=tmp_path / "data")
+    assert mgr.resolve("Outreach")["id"] == "outreach"
+    assert [a["name"] for a in mgr.list_agents()] == [
+        "Scout", "Lister", "Pitch", "Desk", "Ledger", "Supply", "Outreach"]
 
 
 def test_resolve_by_name_id_and_prefix(fake_agent):
@@ -156,7 +168,8 @@ def test_agents_api_lists_and_starts_a_job(fake_agent, monkeypatch):
                     headers={"Origin": "http://localhost:5173"}) as client:
         listing = client.get("/api/agents").json()
         assert [a["name"] for a in listing["agents"]] == [
-            "Scout", "Lister", "Pitch", "Desk", "Ledger", "Supply"]
+            "Scout", "Lister", "Pitch", "Desk", "Ledger", "Supply",
+            "Outreach"]
         assert all(a["last_job"] is None for a in listing["agents"])
 
         r = client.post("/api/agents/scout/ask",

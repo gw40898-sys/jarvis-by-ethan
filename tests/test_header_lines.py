@@ -609,6 +609,74 @@ EXEMPT = {
         "sentence is `_describe_run`\'s and the task heading is "
         "`_build_progress_clause`\'s — all three driven. `project_name` "
         "appears once, in a `==` comparison"),
+    # ── e-commerce agents (agents.py) ────────────────────────────────────
+    # The walk keys on field NAMES, and an agent job is not a run row even
+    # though it carries `prompt`, `reply`, `status` and `project_name`-like
+    # keys. The roster prompts are the owner's own file, not a transcript.
+    "agents._run": (
+        "it reads `agent['prompt']` out of the owner's own agents.json roster "
+        "to build the command line (`--append-system-prompt`); nothing it "
+        "builds from it is returned to the brain or spoken"),
+    "agents.start": (
+        "it copies the job's own prompt and the roster's `role` into the job "
+        "record that the Agents tab shows, the same way a run row is kept; "
+        "the reply is capped in `_run` and no session field is involved"),
+    "server.tool_ask_agent": (
+        "it reads `job['reply']`/`job['error']` off an agent job — the field "
+        "names collide with run columns, the objects do not — and returns "
+        "the agent's own answer as a tool result, which is in "
+        "`TAINTING_TOOLS` so the turn is marked as reading model output"),
+    "opencode_bridge.handle": (
+        "it builds OpenCode's own JSON-RPC messages; the `prompt`/`status` "
+        "names it touches are the bridge protocol's, not a session's, and "
+        "nothing it prints is a header line the brain reads"),
+    "opencode_bridge.main": (
+        "the stdio loop; it writes the bridge protocol to stdout for the "
+        "CLI, not a spoken or tool-result line, and reads no session"),
+    "opencode_bridge.result_event": (
+        "it turns one OpenCode text chunk into a Claude Code stream event; "
+        "its `result` key is the bridge protocol's field name, not a run row"),
+    # ── local shop outreach (outreach.py) ────────────────────────────────
+    # These functions read fields off a saved barbershop lead record from
+    # OpenStreetMap (name, city, phone, status, subject, body, area, hours).
+    # Several names collide with session/run fields; leads are neither.
+    "outreach._lead_from_element": (
+        "it reads OpenStreetMap tags into a new lead record; no text is "
+        "returned here, and every value that later reaches a line is put "
+        "through `_clean` or `html.escape` before printing"),
+    "outreach._pick_accent": (
+        "it hashes the lead's own id to choose one colour from the theme's "
+        "own palette; no field value appears in the colour or in any line"),
+    "outreach._slug": (
+        "it slugifies the shop name to a folder name: only [a-z0-9-] and a "
+        "hash survive, and the result is never spoken or returned raw"),
+    "outreach.find_leads": (
+        "its tool result names shops from OpenStreetMap after `_clean`, and "
+        "the tool is in `TAINTING_TOOLS` so the turn is marked as foreign "
+        "listing text; covered by tests/test_outreach.py"),
+    "outreach.list_leads": (
+        "it lists saved leads with `_clean`'d names and JARVIS's own status "
+        "labels; the tool is in `TAINTING_TOOLS`, and the full listing is "
+        "capped by the tool-result limit"),
+    "outreach.build_demo_site": (
+        "it returns a short line with the `_clean`'d shop name, the theme's "
+        "own label and a path JARVIS built; the HTML it writes puts every "
+        "lead value through `html.escape` (tests/test_outreach.py checks a "
+        "`<script>` name is escaped)"),
+    "outreach.draft_outreach": (
+        "it composes the fixed outreach template from the saved lead and the "
+        "owner's own config; the subject is `_clean`'d in the returned line "
+        "and the body only goes into the draft record"),
+    "outreach.approve_outreach": (
+        "it prints the `_clean`'d shop name and one of JARVIS's own literal "
+        "status sentences; it reads no session and sends nothing"),
+    "outreach.send_outreach": (
+        "it prints the `_clean`'d shop name and either JARVIS's literal "
+        "success line or a `_clean`'d SMTP error; the email body itself was "
+        "composed and saved earlier, never read back here"),
+    "outreach.mark_lead": (
+        "it prints the `_clean`'d shop name and one of three fixed status "
+        "sentences; nothing from the lead's free text is echoed"),
 }
 
 
